@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 
 [[package]]
@@ -35,7 +35,7 @@ wheels = [
 
 [[package]]
 name = "claude-wayfinder"
-version = "1.2.0"
+version = "2.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "psutil" },
@@ -55,7 +55,7 @@ spike = [
 
 [package.metadata]
 requires-dist = [
-    { name = "model2vec", marker = "extra == 'spike'", specifier = "==0.8.2" },
+    { name = "model2vec", marker = "extra == 'spike'", specifier = "==0.12.1" },
     { name = "psutil", specifier = ">=5.9" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7" },
     { name = "pyyaml", specifier = ">=6.0" },
@@ -225,15 +225,6 @@ wheels = [
 ]
 
 [[package]]
-name = "joblib"
-version = "1.5.3"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/41/f2/d34e8b3a08a9cc79a50b2208a93dce981fe615b64d5a4d4abee421d898df/joblib-1.5.3.tar.gz", hash = "sha256:8561a3269e6801106863fd0d6d84bb737be9e7631e33aaed3fb9ce5953688da3", size = 331603, upload-time = "2025-12-15T08:41:46.427Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/7b/91/984aca2ec129e2757d1e4e3c81c3fcda9d0f85b74670a094cc443d9ee949/joblib-1.5.3-py3-none-any.whl", hash = "sha256:5fc3c5039fc5ca8c0276333a188bbd59d6b7ab37fe6632daa76bc7f9ec18e713", size = 309071, upload-time = "2025-12-15T08:41:44.973Z" },
-]
-
-[[package]]
 name = "markdown-it-py"
 version = "4.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -330,19 +321,39 @@ wheels = [
 
 [[package]]
 name = "model2vec"
-version = "0.8.2"
+version = "0.12.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "huggingface-hub" },
     { name = "jinja2" },
-    { name = "joblib" },
+    { name = "model2vec-rs" },
     { name = "numpy" },
     { name = "safetensors" },
     { name = "tokenizers" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/54/c8/8efa9e52d210957b02b1c711f4e3b88d1e9eb5485d1869aaa9833d0cd1c5/model2vec-0.8.2.tar.gz", hash = "sha256:4e88d1a5eb2136475ebd90505689046f61caf25c69371c331f21c6499637c110", size = 4532469, upload-time = "2026-05-29T12:01:21.035Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/04/783faf782ec80edf75f770f824569c45d658a8a16c72d5beddedf3b2ea97/model2vec-0.12.1.tar.gz", hash = "sha256:89795fb4e56f764289235452c442d9f6f5fbc0df9f6acd3a8cddadf0c0a2939f", size = 4541749, upload-time = "2026-12-05T12:13:35.349Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7b/a1/38101b223fb6cea0f2e401fbacdf4f6121628d45dc9329b255d7ac843234/model2vec-0.8.2-py3-none-any.whl", hash = "sha256:f0ecfe994316e401dca583fbf6dd22079d308c05717dd36d40bff60f265431cf", size = 54749, upload-time = "2026-05-29T12:01:19.411Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/dd/2c4f7b0dacff8e079a3c2658ee718611737719f5dd83cc16fa93079fdb36/model2vec-0.12.1-py3-none-any.whl", hash = "sha256:c33277bfd5f3ff1ef15ca218b0c9a63748b56abf883b2765aa75f26b6be417e4", size = 100748, upload-time = "2026-12-05T12:13:34.125Z" },
+]
+
+[[package]]
+name = "model2vec-rs"
+version = "0.6.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f3/c4/5a8e36dfd66872ad461568fc85c5586657b568e73cb0fa74d0dde37571f0/model2vec_rs-0.6.0.tar.gz", hash = "sha256:f1353fcafb3ed388aa709f917df839d319e3eb272d01ae862dafa0bd27480b77", size = 157069, upload-time = "2026-12-04T09:15:49.652Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8a/b0/c83f8cc51b4035a93018398578589280b24c25808adfe6cbce88a70291ea/model2vec_rs-0.6.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:78dbdc90ccc2bbeb910119318a8843c32c1b8ae2006c3bf2789d14da8e27a461", size = 3445704, upload-time = "2026-12-04T09:15:36.484Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/e0/12e50e0d3242d55239fcc106b1bdcb4b8f41a461cfb2d5874dc49a36c389/model2vec_rs-0.6.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:31a505dd1dbf024025302f1e2fcd0c641443541e30159640eabcce75b22e6011", size = 3352945, upload-time = "2026-12-04T09:15:37.895Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/5f/0dcc2ea5bb3da2ad4a68ecd85fbbdff5be57aafb209fc2a73f5a6b8f8f47/model2vec_rs-0.6.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:5fd84491455b2ca7774aa3168ad787b3742355553e019b3601dbb06b67a7c51e", size = 3818899, upload-time = "2026-12-04T09:15:39.535Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/fe/143ecccc1f6db5cec89685e841f601fd1a51f7032fa731aa33d06e34f5cd/model2vec_rs-0.6.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:c4724a0dac196be16a5351af56fe46ef9c64c03ed6c7495c8d7cc140f7cee9b7", size = 3754050, upload-time = "2026-12-04T09:15:41.024Z" },
+    { url = "https://files.pythonhosted.org/packages/32/f8/43ae3d3ac642849e6060d5aca2138a3eca599df0c7a0dbe90661947ce57a/model2vec_rs-0.6.0-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:61ae9dd1391da382f43ce72590c9e4158209f015290bd04367e44d9dadb2c979", size = 10260797, upload-time = "2026-12-04T09:15:43.265Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/c3/4e99e6adb96ebb417e5d09f7325b07e6313d6fbcf03f0878a94d5af9e488/model2vec_rs-0.6.0-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:91573c0140e90a0cd0279968aef8c15d9960b16a317a5e1811ac4a4aea9dcebd", size = 10579214, upload-time = "2026-12-04T09:15:45.295Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/26/eba6b6a0127eec1894119868b135287ef45de3bcca68c655c84cbe55f9fc/model2vec_rs-0.6.0-cp310-abi3-win_amd64.whl", hash = "sha256:506bfa9a8b60583f8632b08f5cf793a5dd89c4afc0ddb01e2f16f9f3761136b9", size = 3160865, upload-time = "2026-12-04T09:15:47.168Z" },
+    { url = "https://files.pythonhosted.org/packages/f2/fa/48600b2f7dba7c8e30d31ef2edb932dac4cec83114cb588b5e9ad0948773/model2vec_rs-0.6.0-cp310-abi3-win_arm64.whl", hash = "sha256:d3a61e70abbfbfa01c9032f6db6e82498a329696ca4a631f8f78fb22c5819de8", size = 3009568, upload-time = "2026-12-04T09:15:48.415Z" },
 ]
 
 [[package]]
