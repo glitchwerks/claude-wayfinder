@@ -137,11 +137,15 @@ class JevClient:
         raise AssertionError("unreachable")  # pragma: no cover
 
 
-def _number(value: object) -> float | None:
-    """Return ``value`` as a finite float, or None if it is not one."""
+def _unit_number(value: object) -> float | None:
+    """Return ``value`` as a finite float in [0, 1], or None otherwise."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if math.isfinite(value) else None
+    try:
+        number = float(value)  # huge JSON ints overflow here
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) and 0.0 <= number <= 1.0 else None
 
 
 def _parse(raw_bytes: bytes, valid_agents: set[str]) -> Prediction:
@@ -160,15 +164,15 @@ def _parse(raw_bytes: bytes, valid_agents: set[str]) -> Prediction:
     agent = raw.get("choice")
     if not isinstance(agent, str) or not agent:
         raise MalformedResponse("missing 'choice'")
-    confidence = _number(raw.get("confidence"))
-    if confidence is None or not 0.0 <= confidence <= 1.0:
+    confidence = _unit_number(raw.get("confidence"))
+    if confidence is None:
         raise MalformedResponse("missing or invalid 'confidence'")
     if agent not in valid_agents:
         raise MalformedResponse("returned agent not in valid set")
     raw_probs = raw.get("probabilities")
     if not isinstance(raw_probs, dict):
         raise MalformedResponse("missing or invalid 'probabilities'")
-    probs = {str(k): _number(v) for k, v in raw_probs.items()}
+    probs = {str(k): _unit_number(v) for k, v in raw_probs.items()}
     if any(v is None for v in probs.values()):
         raise MalformedResponse("non-numeric value in 'probabilities'")
     return Prediction(agent=agent, confidence=confidence, probabilities=probs, raw=raw)

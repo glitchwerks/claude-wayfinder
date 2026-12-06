@@ -202,6 +202,10 @@ def _bad_payload_cases():
         {**GOOD, "confidence": float("inf")},
         {**GOOD, "confidence": 1.5},
         {**GOOD, "confidence": "0.9"},
+        {**GOOD, "confidence": 10**400},
+        {**GOOD, "probabilities": {"a": 10**400}},
+        {**GOOD, "probabilities": {"a": 7.0}},
+        {**GOOD, "probabilities": {"a": -0.1}},
     ]
 
 
@@ -259,6 +263,9 @@ def test_redirect_not_followed_and_key_not_forwarded(monkeypatch):
             resp = urllib.response.addinfourl(io.BytesIO(b""), hdrs, req.full_url, 302)
             resp.msg = "Found"
             return resp
+
+    # Pin the production opener: it must refuse redirects.
+    assert any(isinstance(h, _client._NoRedirect) for h in _client._OPENER.handlers)
 
     opener = urllib.request.build_opener(_client._NoRedirect, _Fake302)
     monkeypatch.setattr(_client, "_OPENER", opener)
