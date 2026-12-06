@@ -3,16 +3,21 @@
 Secret safety: the API key is read from ``JEV_API_KEY`` only, never stored on
 the instance (re-read at call time), and the class defines its own ``__repr__``. Error
 messages are built from status codes / exception class names only, never from
-upstream error bodies or request headers, and are raised ``from None`` so no
-chained exception can carry the key.
+upstream error bodies or request headers, and are raised outside any ``except``
+block so both ``__cause__`` and ``__context__`` are None (no chained exception
+can carry the key). Redirects are refused so the Authorization header is never
+forwarded to another target, and only https endpoints are accepted.
 """
 
 from __future__ import annotations
 
+import http.client
 import json
+import math
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
@@ -57,6 +62,16 @@ class JevError:
     detail: str
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so the Authorization header is never forwarded."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        return None  # falls through to HTTPError(3xx) -> ApiError
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 class JevClient:
     """Minimal Jev Choice-question client."""
 
@@ -66,6 +81,8 @@ class JevClient:
         self.model = model
         self.timeout = timeout
         self.url = os.environ.get(URL_ENV) or JEV_API_URL_DEFAULT
+        if urllib.parse.urlparse(self.url).scheme != "https":
+            raise ValueError(f"{URL_ENV} must be an https URL")
         # The key is deliberately NOT stored; it is re-read at call time.
 
     def __repr__(self) -> str:
@@ -94,43 +111,64 @@ class JevClient:
                     "Authorization": f"Bearer {key}",
                 },
             )
+            status: int | None = None
+            detail = ""
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with _OPENER.open(req, timeout=self.timeout) as resp:
                     return resp.read()
             except urllib.error.HTTPError as exc:
-                if exc.code < 500:
-                    raise ApiError(f"HTTP {exc.code}") from None
-                detail = f"HTTP {exc.code}"
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+                status = exc.code
+                exc.close()  # release the socket
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                ConnectionError,
+                http.client.HTTPException,
+            ) as exc:
                 detail = type(exc).__name__
+            # Raise outside the except blocks so __context__ stays None.
+            if status is not None and status < 500:
+                raise ApiError(f"HTTP {status}")
+            if status is not None:
+                detail = f"HTTP {status}"
             if attempt == _MAX_ATTEMPTS:
-                raise ApiError(f"{detail} after {attempt} attempts") from None
+                raise ApiError(f"{detail} after {attempt} attempts")
             time.sleep(_BACKOFF_SECONDS * attempt)
         raise AssertionError("unreachable")  # pragma: no cover
 
 
+def _number(value: object) -> float | None:
+    """Return ``value`` as a finite float, or None if it is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
 def _parse(raw_bytes: bytes, valid_agents: set[str]) -> Prediction:
-    """Validate a Choice response; messages never echo response content."""
+    """Validate a Choice response; messages never echo response content.
+
+    ``probabilities`` is required: a missing or non-dict value is malformed.
+    """
     try:
         raw = json.loads(raw_bytes)
     except ValueError:
-        raise MalformedResponse("response is not valid JSON") from None
+        raw = None
+    if raw is None:
+        raise MalformedResponse("response is not valid JSON")
     if not isinstance(raw, dict):
         raise MalformedResponse("response is not a JSON object")
     agent = raw.get("choice")
-    confidence = raw.get("confidence")
     if not isinstance(agent, str) or not agent:
         raise MalformedResponse("missing 'choice'")
-    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
-        raise MalformedResponse("missing or non-numeric 'confidence'")
+    confidence = _number(raw.get("confidence"))
+    if confidence is None or not 0.0 <= confidence <= 1.0:
+        raise MalformedResponse("missing or invalid 'confidence'")
     if agent not in valid_agents:
         raise MalformedResponse("returned agent not in valid set")
-    probs = raw.get("probabilities")
-    if not isinstance(probs, dict):
-        probs = {}
-    return Prediction(
-        agent=agent,
-        confidence=float(confidence),
-        probabilities={str(k): float(v) for k, v in probs.items()},
-        raw=raw,
-    )
+    raw_probs = raw.get("probabilities")
+    if not isinstance(raw_probs, dict):
+        raise MalformedResponse("missing or invalid 'probabilities'")
+    probs = {str(k): _number(v) for k, v in raw_probs.items()}
+    if any(v is None for v in probs.values()):
+        raise MalformedResponse("non-numeric value in 'probabilities'")
+    return Prediction(agent=agent, confidence=confidence, probabilities=probs, raw=raw)

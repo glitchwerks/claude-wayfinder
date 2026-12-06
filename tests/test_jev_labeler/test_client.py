@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import email.message
+import http.client
 import io
 import json
 import urllib.error
+import urllib.request
+import urllib.response
 
 import pytest
 
@@ -49,7 +53,7 @@ def _install(monkeypatch, responder):
         calls.append(req)
         return responder(len(calls))
 
-    monkeypatch.setattr(_client.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(_client._OPENER, "open", fake_urlopen)
     return calls
 
 
@@ -164,6 +168,12 @@ def test_key_never_in_exception_or_repr(monkeypatch):
         lambda n: (_ for _ in ()).throw(urllib.error.URLError(f"x {SENTINEL_KEY}")),
         lambda n: _FakeResp({**GOOD, "choice": SENTINEL_KEY}),
         lambda n: _FakeResp(f"not json {SENTINEL_KEY}".encode()),
+        # 4xx whose body echoes the key.
+        lambda n: (_ for _ in ()).throw(
+            urllib.error.HTTPError(
+                "u", 400, "bad", {}, io.BytesIO(f"{SENTINEL_KEY}".encode())
+            )
+        ),
     ]
     for responder in scenarios:
         _install(monkeypatch, responder)
@@ -171,7 +181,8 @@ def test_key_never_in_exception_or_repr(monkeypatch):
             client.classify(BODY, VALID)
         assert SENTINEL_KEY not in str(exc.value)
         assert SENTINEL_KEY not in repr(exc.value)
-        assert SENTINEL_KEY not in repr(exc.value.__cause__)
+        assert exc.value.__cause__ is None
+        assert exc.value.__context__ is None
 
 
 def test_missing_key_error_message_has_no_key(monkeypatch):
@@ -179,3 +190,81 @@ def test_missing_key_error_message_has_no_key(monkeypatch):
     with pytest.raises(MissingKeyError) as exc:
         JevClient(model="m")
     assert SENTINEL_KEY not in str(exc.value)
+
+
+def _bad_payload_cases():
+    return [
+        {**GOOD, "probabilities": {"a": "x"}},
+        {**GOOD, "probabilities": {"a": None}},
+        {**GOOD, "probabilities": [0.1]},
+        {k: v for k, v in GOOD.items() if k != "probabilities"},
+        {**GOOD, "confidence": float("nan")},
+        {**GOOD, "confidence": float("inf")},
+        {**GOOD, "confidence": 1.5},
+        {**GOOD, "confidence": "0.9"},
+    ]
+
+
+@pytest.mark.parametrize("payload", _bad_payload_cases())
+def test_bad_probabilities_or_confidence_is_malformed(monkeypatch, payload):
+    # json.dumps emits NaN/Infinity tokens which json.loads accepts.
+    _install(monkeypatch, lambda n: _FakeResp(payload))
+    with pytest.raises(MalformedResponse):
+        JevClient(model="m").classify(BODY, VALID)
+
+
+@pytest.mark.parametrize("url", ["http://x.example/v1", "file:///etc/passwd", "ftp://x"])
+def test_non_https_url_rejected(monkeypatch, url):
+    monkeypatch.setenv("JEV_API_URL", url)
+    with pytest.raises(ValueError):
+        JevClient(model="m")
+
+
+def test_http_exception_is_transient_apierror(monkeypatch):
+    def boom(n):
+        raise http.client.IncompleteRead(b"par")
+
+    calls = _install(monkeypatch, boom)
+    with pytest.raises(ApiError):
+        JevClient(model="m").classify(BODY, VALID)
+    assert len(calls) == 2
+
+
+def test_http_error_response_is_closed(monkeypatch):
+    closed = []
+
+    class _Body(io.BytesIO):
+        def close(self):
+            closed.append(True)
+            super().close()
+
+    def r(n):
+        raise urllib.error.HTTPError("u", 401, "m", {}, _Body(b""))
+
+    _install(monkeypatch, r)
+    with pytest.raises(ApiError):
+        JevClient(model="m").classify(BODY, VALID)
+    assert closed
+
+
+def test_redirect_not_followed_and_key_not_forwarded(monkeypatch):
+    """A 3xx must surface as ApiError without a second (key-bearing) request."""
+    seen: list = []
+
+    class _Fake302(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            seen.append(req)
+            hdrs = email.message.Message()
+            hdrs["Location"] = "https://evil.example/steal"
+            resp = urllib.response.addinfourl(io.BytesIO(b""), hdrs, req.full_url, 302)
+            resp.msg = "Found"
+            return resp
+
+    opener = urllib.request.build_opener(_client._NoRedirect, _Fake302)
+    monkeypatch.setattr(_client, "_OPENER", opener)
+    with pytest.raises(ApiError) as exc:
+        JevClient(model="m").classify(BODY, VALID)
+    assert "302" in str(exc.value)
+    assert len(seen) == 1
+    assert "evil.example" not in seen[0].full_url
+    assert exc.value.__context__ is None
