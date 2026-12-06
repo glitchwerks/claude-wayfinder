@@ -105,6 +105,29 @@ def test_assert_redacted_raises_on_planted_secret(secret: str) -> None:
         assert_redacted(_row(1, "code-writer", "build", text=secret))
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "edit src/claude_wayfinder/match/_decide.py now",
+        "see docs/superpowers/plans/2026-05-20-some-very-long-plan-name.md",
+        "app/src/terminal/input.rs and I:/ai/claude/claude-wayfinder/a.py",
+        "call test_corpus_eval_something_quite_long_identifier_v2_final",
+    ],
+)
+def test_assert_redacted_allows_paths_and_identifiers(text: str) -> None:
+    assert_redacted(_row(1, "code-writer", "build", text=text))
+
+
+def test_assert_redacted_flags_planted_key_shape_and_email() -> None:
+    key = "sk-" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5bC7d"
+    with pytest.raises(RedactionError):
+        assert_redacted(_row(1, "code-writer", "build", text=key))
+    with pytest.raises(RedactionError):
+        assert_redacted(
+            _row(2, "code-writer", "build", text="ping jane.doe@corp.io")
+        )
+
+
 def test_assert_redacted_checks_list_fields_and_passes_clean() -> None:
     clean = _row(1, "code-writer", "build", text="fix the parser")
     assert_redacted(clean)

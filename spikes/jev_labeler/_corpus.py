@@ -17,10 +17,12 @@ _DENY_PATTERNS: dict[str, re.Pattern[str]] = {
     "key-assignment": re.compile(
         r"(?i)\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]\s*\S{8,}"
     ),
-    # Long unbroken run mixing letters and digits (high-entropy token).
-    "long-token": re.compile(
-        r"(?=[A-Za-z0-9+/_=-]*[A-Za-z])(?=[A-Za-z0-9+/_=-]*\d)"
-        r"\b[A-Za-z0-9+/_=-]{32,}\b"
+    # High-entropy base64/hex blob: 32+ alnum chars mixing letters and
+    # digits, standing alone. Neighbours may not be [\w/.-], so path
+    # segments, identifiers and sentences never match (shape, not length).
+    "secret-blob": re.compile(
+        r"(?<![\w/.-])(?=[A-Za-z0-9+=]*[A-Za-z])(?=[A-Za-z0-9+=]*\d)"
+        r"[A-Za-z0-9+=]{32,}(?![\w/.-])"
     ),
     "email": re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"),
     "home-path-windows": re.compile(r"(?i)\b[a-z]:[/\x5c]+users[/\x5c]+\S"),
