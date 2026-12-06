@@ -128,6 +128,35 @@ def test_assert_redacted_flags_planted_key_shape_and_email() -> None:
         )
 
 
+_BLOB = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"key is {_BLOB}.", f"token-{_BLOB}", f"Bearer-{_BLOB}"],
+)
+def test_assert_redacted_flags_blob_touching_punctuation(text: str) -> None:
+    with pytest.raises(RedactionError):
+        assert_redacted(_row(1, "code-writer", "build", text=text))
+
+
+@pytest.mark.parametrize(
+    "text", ["edit src/foo/_bar.py", "open I:/ai/x/src/foo/_bar.py"]
+)
+def test_assert_redacted_allows_extension_paths(text: str) -> None:
+    assert_redacted(_row(1, "code-writer", "build", text=text))
+
+
+def test_key_assignment_ignores_prose_but_flags_values() -> None:
+    assert_redacted(
+        _row(1, "code-writer", "build", text="token: validation required")
+    )
+    with pytest.raises(RedactionError):
+        assert_redacted(
+            _row(2, "code-writer", "build", text="api_key: aB3xZ9qP1wE7")
+        )
+
+
 def test_assert_redacted_checks_list_fields_and_passes_clean() -> None:
     clean = _row(1, "code-writer", "build", text="fix the parser")
     assert_redacted(clean)

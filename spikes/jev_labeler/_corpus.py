@@ -14,15 +14,23 @@ from itertools import zip_longest
 _DENY_PATTERNS: dict[str, re.Pattern[str]] = {
     "api-key-prefix": re.compile(r"\b(?:sk|pk|ghp|gho|xox[bap])[-_][A-Za-z0-9_-]{16,}"),
     "aws-key-id": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    # The value must not be a plain lowercase word (prose such as
+    # "token: validation"); digits, capitals or symbols make it a hit.
     "key-assignment": re.compile(
-        r"(?i)\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]\s*\S{8,}"
+        r"(?i)\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]\s*"
+        r"(?-i:(?![a-z]+(?:\s|$)))\S{8,}"
     ),
     # High-entropy base64/hex blob: 32+ alnum chars mixing letters and
-    # digits, standing alone. Neighbours may not be [\w/.-], so path
-    # segments, identifiers and sentences never match (shape, not length).
+    # digits. Not preceded by a path char ([\w/.]) and not followed by
+    # [\w/-] or ".<word>" (a file extension), so path segments and
+    # identifiers never match, while "token-<blob>" and a sentence-final
+    # "<blob>." do. Also blocks 40-hex git SHAs: intentional, conservative.
+    # Deliberate tradeoff: a blob with an interior "/" is NOT flagged,
+    # since that is exactly the shape of file paths (would re-block ~12%
+    # of the vetted held-out corpus). Do not "fix".
     "secret-blob": re.compile(
-        r"(?<![\w/.-])(?=[A-Za-z0-9+=]*[A-Za-z])(?=[A-Za-z0-9+=]*\d)"
-        r"[A-Za-z0-9+=]{32,}(?![\w/.-])"
+        r"(?<![\w/.])(?=[A-Za-z0-9+=]*[A-Za-z])(?=[A-Za-z0-9+=]*\d)"
+        r"[A-Za-z0-9+=]{32,}(?![\w/-]|\.\w)"
     ),
     "email": re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"),
     "home-path-windows": re.compile(r"(?i)\b[a-z]:[/\x5c]+users[/\x5c]+\S"),
