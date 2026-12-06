@@ -29,6 +29,24 @@ URL_ENV = "JEV_API_URL"
 
 _MAX_ATTEMPTS = 2
 _BACKOFF_SECONDS = 0.5
+# Upper bound on an honored ``Retry-After`` so a hostile/buggy header cannot
+# stall the batch.
+_RETRY_AFTER_CAP_SECONDS = 10.0
+
+
+def _retry_after_delay(headers: object, default: float) -> float:
+    """Return the 429 backoff: ``Retry-After`` seconds (capped), else ``default``.
+
+    Only the delta-seconds form is honored; an HTTP-date, junk, or negative
+    value falls back to ``default``.
+    """
+    try:
+        value = float(headers.get("Retry-After"))  # type: ignore[union-attr]
+    except (AttributeError, TypeError, ValueError):
+        return default
+    if not math.isfinite(value) or value < 0:
+        return default
+    return min(value, _RETRY_AFTER_CAP_SECONDS)
 
 
 class MissingKeyError(RuntimeError):
@@ -92,7 +110,8 @@ class JevClient:
         """POST ``body`` and return the validated prediction.
 
         Raises:
-            ApiError: transport/HTTP failure (5xx/timeout retried once; 4xx not).
+            ApiError: transport/HTTP failure (5xx/429/timeout retried once; other
+                4xx not).
             MalformedResponse: bad JSON shape or agent not in ``valid_agents``.
         """
         return _parse(self._post(body), valid_agents)
@@ -113,27 +132,30 @@ class JevClient:
             )
             status: int | None = None
             detail = ""
+            delay = _BACKOFF_SECONDS * attempt
             try:
                 with _OPENER.open(req, timeout=self.timeout) as resp:
                     return resp.read()
             except urllib.error.HTTPError as exc:
                 status = exc.code
+                if status == 429:
+                    delay = _retry_after_delay(exc.headers, delay)
                 exc.close()  # release the socket
             except (
                 urllib.error.URLError,
                 TimeoutError,
-                ConnectionError,
                 http.client.HTTPException,
+                OSError,  # ssl.SSLError / ConnectionError / reset on read()
             ) as exc:
                 detail = type(exc).__name__
             # Raise outside the except blocks so __context__ stays None.
-            if status is not None and status < 500:
+            if status is not None and status < 500 and status != 429:
                 raise ApiError(f"HTTP {status}")
             if status is not None:
                 detail = f"HTTP {status}"
             if attempt == _MAX_ATTEMPTS:
                 raise ApiError(f"{detail} after {attempt} attempts")
-            time.sleep(_BACKOFF_SECONDS * attempt)
+            time.sleep(delay)
         raise AssertionError("unreachable")  # pragma: no cover
 
 
@@ -155,7 +177,7 @@ def _parse(raw_bytes: bytes, valid_agents: set[str]) -> Prediction:
     """
     try:
         raw = json.loads(raw_bytes)
-    except ValueError:
+    except (ValueError, RecursionError):  # deeply nested JSON raises RecursionError
         raw = None
     if raw is None:
         raise MalformedResponse("response is not valid JSON")

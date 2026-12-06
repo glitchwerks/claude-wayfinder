@@ -20,8 +20,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from spikes.jev_labeler._client import JevError, Prediction
-from spikes.jev_labeler._corpus import Row
+from ._client import JevError, Prediction
+from ._corpus import Row
 
 
 @dataclass
@@ -93,17 +93,29 @@ def calibration_bins(
 def summarize(rows: list[Row], preds: list[Prediction | JevError]) -> dict:
     """Headline metrics as a plain dict.
 
-    Keys: ``routing_correctness``, ``scored``, ``errors``,
+    Keys: ``rc_scored`` (correct / scored rows; alias ``routing_correctness``),
+    ``rc_all`` (correct / ALL joined rows, errors counting as misses: the
+    denominator the incumbent 0.7391 bar uses, so this is the figure to compare
+    against it), ``joined`` (row count), ``coverage`` (scored / joined),
+    ``scored``, ``errors``,
     ``excluded_confidence`` (scored predictions with unusable confidence),
     ``bins`` (list of ``BinStat``), ``bin_accuracy`` (per-bin accuracy,
-    ``None`` for empty bins) and ``monotonic`` (True iff accuracy never drops
-    from one non-empty bin to the next higher non-empty bin).
+    ``None`` for empty bins), ``nonempty_bins`` and ``monotonic`` (True iff
+    accuracy never drops from one non-empty bin to the next; vacuously True
+    when ``nonempty_bins < 2``, i.e. it then carries no calibration signal).
     """
     scored = _scored(rows, preds)
     stats = calibration_bins(rows, preds)
     accuracies = [b.accuracy for b in stats if b.n]
+    rc_scored = routing_correctness(rows, preds)
+    correct = sum(p.agent == r.gold_agent for r, p in scored)
     return {
-        "routing_correctness": routing_correctness(rows, preds),
+        "routing_correctness": rc_scored,
+        "rc_scored": rc_scored,
+        "rc_all": correct / len(rows) if rows else 0.0,
+        "joined": len(rows),
+        "coverage": len(scored) / len(rows) if rows else 0.0,
+        "nonempty_bins": len(accuracies),
         "scored": len(scored),
         "errors": len(preds) - len(scored),
         "excluded_confidence": sum(

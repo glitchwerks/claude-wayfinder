@@ -17,8 +17,15 @@ import json
 import os
 from pathlib import Path
 
-from ._client import ApiError, JevClient, JevError, MalformedResponse, Prediction
-from ._corpus import load_rows, pilot_slice
+from ._client import (
+    ApiError,
+    JevClient,
+    JevError,
+    MalformedResponse,
+    MissingKeyError,
+    Prediction,
+)
+from ._corpus import RedactionError, load_rows, pilot_slice
 from ._metrics import summarize
 from ._pilot import PilotResult, run_pilot
 from ._request import build_agent_criteria, build_request
@@ -33,7 +40,12 @@ GPT_LABELER_BAR = 0.7391
 DOMAIN_BAR = 0.696
 POSTURE_BAR = 0.841
 
+# Minimum fraction of joined rows that must be scored (not errored) for a GO.
+MIN_COVERAGE = 0.95
+
 _CALL_ERRORS = (ApiError, MalformedResponse)
+# Never per-row failures: abort the run loudly instead of recording a JevError.
+_ABORT_ERRORS = (MissingKeyError, RedactionError)
 
 
 def _catalog_path() -> Path:
@@ -58,19 +70,33 @@ def load_catalog_agents() -> dict[str, str]:
 def _run_batch(rows, client, criteria, model) -> list[Prediction | JevError]:
     """Classify every row, keeping the result list 1:1 aligned with ``rows``.
 
-    A raised ``ApiError`` / ``MalformedResponse`` becomes a ``JevError`` record
-    (class name + the client's already-sanitised message; never a body or key).
+    Any single-row failure becomes a ``JevError`` so one bad row never discards
+    a paid batch. ``ApiError`` / ``MalformedResponse`` carry the client's
+    already-sanitised message; any other exception records only its class name
+    (``str(exc)`` could carry a key or body). ``MissingKeyError`` and
+    ``RedactionError`` still propagate.
     """
     valid_agents = set(criteria)
     results: list[Prediction | JevError] = []
     for row in rows:
-        body = build_request(row, criteria, model=model)
+        body = build_request(row, criteria, model=model)  # RedactionError aborts
         try:
             results.append(client.classify(body, valid_agents))
+        except _ABORT_ERRORS:
+            raise
         except _CALL_ERRORS as exc:
             results.append(
                 JevError(
                     corpus_id=row.corpus_id, kind=type(exc).__name__, detail=str(exc)
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - isolate any per-row failure
+            kind = type(exc).__name__
+            results.append(
+                JevError(
+                    corpus_id=row.corpus_id,
+                    kind=kind,
+                    detail=f"unexpected {kind} (message withheld)",
                 )
             )
     return results
@@ -113,25 +139,42 @@ def _pilot_report(
     return "\n".join(lines) + "\n"
 
 
+def _verdict(metrics: dict) -> str:
+    """Return the GO/NO-GO line.
+
+    The bar is compared against ``rc_all`` (errors count as misses), matching
+    the incumbent's all-gold-rows denominator; ``rc_scored`` is informational.
+    """
+    rc_all = round(metrics["rc_all"], 4)  # the incumbent bar is 4-dp rounded
+    coverage = metrics["coverage"]
+    checks = (
+        (
+            coverage >= MIN_COVERAGE,
+            f"insufficient coverage: {metrics['scored']}/{metrics['joined']} rows"
+            f" scored ({coverage:.1%} < {MIN_COVERAGE:.0%} floor)",
+        ),
+        (rc_all >= GPT_LABELER_BAR, f"RC (all rows) {rc_all:.4f} < {GPT_LABELER_BAR}"),
+        (metrics["monotonic"], "calibration is not monotonic"),
+        (
+            metrics["nonempty_bins"] >= 2,
+            f"calibration has no signal ({metrics['nonempty_bins']} non-empty"
+            " bin(s); monotonicity is vacuous)",
+        ),
+    )
+    failed = [msg for ok, msg in checks if not ok]
+    if failed:
+        return "NO-GO: " + "; ".join(failed) + "."
+    return (
+        "GO (provisional): coverage, RC (all rows) and calibration pass."
+        " NOT YET CHECKED: per-axis agreement (not wired in Phase A),"
+        " systematic failure of any single decision class, cost/latency"
+        " within budget, and the kernel-baseline comparison."
+    )
+
+
 def _full_report(model: str, metrics: dict, n_rows: int, join_miss: int) -> str:
-    rc = metrics["routing_correctness"]
+    verdict = _verdict(metrics)
     monotonic = metrics["monotonic"]
-    rc_ok = rc >= GPT_LABELER_BAR
-    if rc_ok and monotonic:
-        verdict = (
-            "GO (provisional): RC meets the bar and calibration is monotonic;"
-            " per-axis agreement is pending (not wired in Phase A)."
-        )
-    else:
-        failed = [
-            msg
-            for ok, msg in (
-                (rc_ok, f"RC {rc:.4f} < {GPT_LABELER_BAR}"),
-                (monotonic, "calibration is not monotonic"),
-            )
-            if not ok
-        ]
-        verdict = "NO-GO: " + "; ".join(failed) + "."
     lines = _header(model, "Jev labeler shadow-eval: held-out report")
     lines += [
         "",
@@ -146,8 +189,12 @@ def _full_report(model: str, metrics: dict, n_rows: int, join_miss: int) -> str:
         "",
         "## Routing correctness",
         "",
-        f"- Routing correctness (Jev): {rc:.4f}",
-        f"- GPT-labeler bar: {GPT_LABELER_BAR}",
+        f"- RC (all joined rows, errors count as misses): {metrics['rc_all']:.4f}"
+        " <- compared to the bar",
+        f"- RC (scored rows only): {metrics['rc_scored']:.4f}",
+        f"- Coverage: {metrics['scored']}/{metrics['joined']} rows scored"
+        f" ({metrics['coverage']:.1%}; floor {MIN_COVERAGE:.0%})",
+        f"- GPT-labeler bar: {GPT_LABELER_BAR} (all-gold-rows denominator)",
         "",
         "## Per-axis agreement",
         "",
@@ -166,7 +213,8 @@ def _full_report(model: str, metrics: dict, n_rows: int, join_miss: int) -> str:
         lines.append(f"| [{b.lo:.1f}, {b.hi:.1f}) | {b.n} | {acc} |")
     lines += [
         "",
-        f"Confidence monotonic: {monotonic}",
+        f"Confidence monotonic: {monotonic}"
+        f" ({metrics['nonempty_bins']} non-empty bin(s))",
         "",
         "## GO / NO-GO",
         "",
@@ -194,11 +242,14 @@ def run_eval(
     out_path: str,
     client=None,
     pilot_only: bool = False,
+    pilot_out_path: str | None = None,
 ) -> int:
     """Run the pilot gate and (if it passes) the full held-out batch.
 
     ``client=None`` lazily constructs a real :class:`JevClient` (reads
-    ``JEV_API_KEY``); tests always inject a stub.
+    ``JEV_API_KEY``); tests always inject a stub. The pilot report goes to
+    ``pilot_out_path`` (default: ``out_path``) so a pilot-only or pilot-failed
+    run can be kept from overwriting the full report at ``out_path``.
 
     Returns:
         ``EXIT_OK`` if the pilot passed (and the full run completed unless
@@ -212,7 +263,7 @@ def run_eval(
     pilot = run_pilot(pilot_slice(rows), client, criteria, model=model)
     if pilot_only or not pilot.passed:
         _write(
-            out_path,
+            pilot_out_path or out_path,
             _pilot_report(
                 model,
                 pilot,

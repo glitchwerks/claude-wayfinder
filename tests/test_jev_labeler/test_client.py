@@ -144,6 +144,67 @@ def test_5xx_retried_4xx_not(monkeypatch):
     assert len(calls) == 1
 
 
+def test_429_retried(monkeypatch):
+    def r(n):
+        if n == 1:
+            raise urllib.error.HTTPError("u", 429, "slow", {}, io.BytesIO(b""))
+        return _FakeResp(GOOD)
+
+    calls = _install(monkeypatch, r)
+    assert JevClient(model="m").classify(BODY, VALID).agent == "code-writer"
+    assert len(calls) == 2
+
+
+def test_429_exhausts_retries_then_apierror(monkeypatch):
+    def r(n):
+        raise urllib.error.HTTPError("u", 429, "slow", {}, io.BytesIO(b""))
+
+    calls = _install(monkeypatch, r)
+    with pytest.raises(ApiError):
+        JevClient(model="m").classify(BODY, VALID)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "header,expected",
+    [("3", 3.0), ("9999", _client._RETRY_AFTER_CAP_SECONDS), ("bogus", 0.5), ("-4", 0.5)],
+)
+def test_429_honors_capped_retry_after(monkeypatch, header, expected):
+    slept: list[float] = []
+    monkeypatch.setattr(_client.time, "sleep", slept.append)
+
+    def r(n):
+        if n == 1:
+            raise urllib.error.HTTPError(
+                "u", 429, "slow", {"Retry-After": header}, io.BytesIO(b"")
+            )
+        return _FakeResp(GOOD)
+
+    _install(monkeypatch, r)
+    JevClient(model="m").classify(BODY, VALID)
+    assert slept == [expected]
+
+
+def test_deeply_nested_json_is_malformed_not_recursion_error(monkeypatch):
+    _install(monkeypatch, lambda n: _FakeResp(b"[" * 200000 + b"]" * 200000))
+    with pytest.raises(MalformedResponse):
+        JevClient(model="m").classify(BODY, VALID)
+
+
+def test_ssl_error_on_read_is_transient_apierror(monkeypatch):
+    import ssl
+
+    class _BadRead(_FakeResp):
+        def read(self):
+            raise ssl.SSLError("boom")
+
+    calls = _install(monkeypatch, lambda n: _BadRead(b""))
+    with pytest.raises(ApiError) as exc:
+        JevClient(model="m").classify(BODY, VALID)
+    assert len(calls) == 2
+    assert exc.value.__context__ is None
+
+
 def test_key_sent_in_auth_header(monkeypatch):
     calls = _install(monkeypatch, lambda n: _FakeResp(GOOD))
     JevClient(model="m").classify(BODY, VALID)

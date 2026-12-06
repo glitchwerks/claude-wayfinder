@@ -39,6 +39,24 @@ def _err(cid: int) -> JevError:
     return JevError(corpus_id=cid, kind="api", detail="HTTP 500")
 
 
+def test_summarize_reports_rc_scored_and_rc_all_and_coverage():
+    rows = [_row(i) for i in range(4)]
+    preds = [_pred("a", 0.9), _pred("b", 0.9), _err(2), _err(3)]
+    s = summarize(rows, preds)
+    assert s["rc_scored"] == 0.5  # 1 of 2 scored
+    assert s["rc_all"] == 0.25  # 1 of 4 joined rows; errors are misses
+    assert s["routing_correctness"] == s["rc_scored"]
+    assert s["joined"] == 4
+    assert s["coverage"] == 0.5
+
+
+def test_summarize_nonempty_bins_count():
+    rows = [_row(i) for i in range(3)]
+    preds = [_pred("a", 0.1), _pred("a", 0.9), _pred("a", 0.95)]
+    assert summarize(rows, preds)["nonempty_bins"] == 2
+    assert summarize([], [])["coverage"] == 0.0
+
+
 def test_rc_ignores_error_rows():
     rows = [_row(1), _row(2), _row(3), _row(4)]
     preds = [_pred("a", 0.9), _pred("b", 0.9), _err(3), _pred("a", 0.5)]

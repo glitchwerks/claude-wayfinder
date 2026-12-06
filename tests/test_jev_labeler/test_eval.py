@@ -238,7 +238,7 @@ def test_verdict_switches_between_go_and_no_go(corpus, tmp_path):
 
     assert _verdict(good.read_text(encoding="utf-8")).startswith("GO (provisional)")
     assert _verdict(bad.read_text(encoding="utf-8")).startswith(
-        "NO-GO: RC 0.0000 < 0.7391"
+        "NO-GO: RC (all rows) 0.0000 < 0.7391"
     )
 
 
@@ -322,6 +322,149 @@ def test_cli_pilot_only_flag(corpus, tmp_path):
 
 def test_cli_default_out_path_is_research_report():
     args = cli.build_parser().parse_args(["--contexts", "c", "--gold", "g"])
-    assert args.out == "docs/research/2026-12-06-jev-labeler-shadow-eval.md"
+    assert args.out is None  # unset -> per-report defaults apply
+    assert cli.DEFAULT_OUT == "docs/research/2026-12-06-jev-labeler-shadow-eval.md"
+    assert cli.DEFAULT_PILOT_OUT == (
+        "docs/research/2026-12-06-jev-labeler-shadow-eval-pilot.md"
+    )
+    assert cli.DEFAULT_PILOT_OUT != cli.DEFAULT_OUT
     assert args.pilot_only is False
-    assert isinstance(Path(args.out), Path)
+
+
+def test_cli_pilot_only_does_not_write_full_report_default(corpus, tmp_path, monkeypatch):
+    contexts, gold = corpus
+    monkeypatch.chdir(tmp_path)
+    cli.main(["--contexts", contexts, "--gold", gold, "--pilot-only"],
+             client=StubClient())
+    assert not (tmp_path / cli.DEFAULT_OUT).exists()
+    assert (tmp_path / cli.DEFAULT_PILOT_OUT).exists()
+
+
+def test_cli_pilot_failure_in_full_run_does_not_clobber_full_report(
+    corpus, tmp_path, monkeypatch
+):
+    contexts, gold = corpus
+    monkeypatch.chdir(tmp_path)
+    full = tmp_path / cli.DEFAULT_OUT
+    full.parent.mkdir(parents=True)
+    full.write_text("COMMITTED FULL REPORT", encoding="utf-8")
+    code = cli.main(["--contexts", contexts, "--gold", gold],
+                    client=StubClient(fail=True))
+    assert code == EXIT_PILOT_FAILED
+    assert full.read_text(encoding="utf-8") == "COMMITTED FULL REPORT"
+    assert (tmp_path / cli.DEFAULT_PILOT_OUT).exists()
+
+
+def test_cli_explicit_out_honored_for_pilot_and_full(corpus, tmp_path):
+    contexts, gold = corpus
+    a, b = tmp_path / "a.md", tmp_path / "b.md"
+    cli.main(["--contexts", contexts, "--gold", gold, "--pilot-only",
+              "--out", str(a)], client=StubClient())
+    cli.main(["--contexts", contexts, "--gold", gold, "--out", str(b)],
+             client=StubClient())
+    assert "pilot" in a.read_text(encoding="utf-8").lower()
+    assert "held-out" in b.read_text(encoding="utf-8")
+
+
+class _FailAfterPilot(StubClient):
+    """Rows with ids in ``bad`` raise ``exc_factory()`` once past the pilot."""
+
+    def __init__(self, exc_factory, bad):
+        super().__init__()
+        self.exc_factory = exc_factory
+        self.bad = bad
+
+    def classify(self, body, valid_agents):
+        if _row_id(body) in self.bad:
+            self.calls += 1
+            raise self.exc_factory()
+        return super().classify(body, valid_agents)
+
+
+@pytest.mark.parametrize(
+    "factory,kind",
+    [(lambda: RecursionError("deep"), "RecursionError"),
+     (lambda: OSError(f"ssl {SENTINEL_KEY}"), "OSError"),
+     (lambda: KeyError(SENTINEL_KEY), "KeyError")],
+)
+def test_run_batch_isolates_unexpected_exceptions_per_row(corpus, factory, kind):
+    contexts, gold = corpus
+    rows, _ = load_rows(contexts, gold)
+    client = _FailAfterPilot(factory, bad={3})
+    results = _run_batch(rows, client, dict(CATALOG_AGENTS), "m")
+    assert len(results) == len(rows)
+    errs = [r for r in results if isinstance(r, JevError)]
+    assert [(e.corpus_id, e.kind) for e in errs] == [(3, kind)]
+    assert SENTINEL_KEY not in errs[0].detail
+    assert sum(isinstance(r, Prediction) for r in results) == len(rows) - 1
+
+
+def test_run_batch_still_propagates_missing_key_and_redaction(corpus):
+    contexts, gold = corpus
+    rows, _ = load_rows(contexts, gold)
+    for exc in (MissingKeyError("JEV_API_KEY is not set"), RedactionError("pii")):
+
+        class Boom(StubClient):
+            def classify(self, body, valid_agents, _e=exc):
+                raise _e
+
+        with pytest.raises(type(exc)):
+            _run_batch(rows, Boom(), dict(CATALOG_AGENTS), "m")
+
+
+def _verdict_for(overrides):
+    from spikes.jev_labeler._eval import _full_report
+
+    base = {
+        "routing_correctness": 0.9, "rc_scored": 0.9, "rc_all": 0.9,
+        "scored": 146, "errors": 0, "joined": 146, "coverage": 1.0,
+        "excluded_confidence": 0, "bins": [], "bin_accuracy": [],
+        "monotonic": True, "nonempty_bins": 3,
+    }
+    base.update(overrides)
+    return _verdict(_full_report("m", base, 146, 0))
+
+
+def test_verdict_no_go_on_insufficient_coverage_even_if_rc_scored_perfect():
+    v = _verdict_for({"rc_scored": 1.0, "rc_all": 0.04, "scored": 6,
+                      "errors": 140, "coverage": 6 / 146})
+    assert v.startswith("NO-GO")
+    assert "insufficient coverage: 6/146 rows scored" in v
+
+
+def test_verdict_no_go_on_coverage_even_when_rc_all_would_pass():
+    v = _verdict_for({"scored": 100, "errors": 46, "coverage": 100 / 146})
+    assert v.startswith("NO-GO")
+    assert "insufficient coverage: 100/146" in v
+
+
+def test_verdict_uses_rc_all_not_rc_scored_against_bar():
+    v = _verdict_for({"rc_scored": 0.95, "rc_all": 0.70, "scored": 140,
+                      "errors": 6, "coverage": 140 / 146})
+    assert v.startswith("NO-GO")
+    assert "RC (all rows) 0.7000 < 0.7391" in v
+
+
+def test_verdict_refuses_go_without_calibration_signal():
+    v = _verdict_for({"nonempty_bins": 1})
+    assert v.startswith("NO-GO")
+    assert "no signal" in v
+
+
+def test_go_verdict_names_unchecked_conditions():
+    v = _verdict_for({})
+    assert v.startswith("GO (provisional)")
+    for phrase in ("per-axis", "decision class", "cost", "latency", "kernel"):
+        assert phrase in v
+
+
+def test_report_shows_both_rc_figures():
+    from spikes.jev_labeler._eval import _full_report
+
+    m = {"routing_correctness": 0.8, "rc_scored": 0.8, "rc_all": 0.7,
+         "scored": 10, "errors": 2, "joined": 12, "coverage": 10 / 12,
+         "excluded_confidence": 0, "bins": [], "bin_accuracy": [],
+         "monotonic": True, "nonempty_bins": 3}
+    text = _full_report("m", m, 12, 0)
+    assert "RC (scored rows only): 0.8000" in text
+    assert "RC (all joined rows" in text and "0.7000" in text
