@@ -16,7 +16,9 @@ _DENY_PATTERNS: dict[str, re.Pattern[str]] = {
     "aws-key-id": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     # The value must not be a plain lowercase word (prose such as
     # "token: validation"); digits, capitals or symbols make it a hit. The key
-    # may be quoted (JSON/dict style: "api_key": "...") and so may the value.
+    # may be quoted (JSON/dict style: "api_key": "..."); an optional quote
+    # after the key is what matches that form (a quoted value was already
+    # caught by the optional quote before the value).
     "key-assignment": re.compile(
         r"(?i)\b(?:api[_-]?key|secret|token|password|passwd)\b[\"']?\s*[:=]\s*"
         r"[\"']?(?-i:(?![a-z]+(?:\s|$)))\S{8,}"

@@ -166,7 +166,8 @@ def _verdict(metrics: dict) -> str:
     """Return the GO/NO-GO line.
 
     The bar is compared against ``rc_all`` (errors count as misses), matching
-    the incumbent's all-gold-rows denominator; ``rc_scored`` is informational.
+    the incumbent's routable-scoped denominator (non-routable gold rows are
+    already dropped by ``scope_routable``); ``rc_scored`` is informational.
     """
     rc_all = round(metrics["rc_all"], 4)  # the incumbent bar is 4-dp rounded
     coverage = metrics["coverage"]
@@ -176,7 +177,7 @@ def _verdict(metrics: dict) -> str:
             f"insufficient coverage: {metrics['scored']}/{metrics['joined']} rows"
             f" scored ({coverage:.1%} < {MIN_COVERAGE:.0%} floor)",
         ),
-        (rc_all >= GPT_LABELER_BAR, f"RC (all rows) {rc_all:.4f} < {GPT_LABELER_BAR}"),
+        (rc_all >= GPT_LABELER_BAR, f"RC (routable-scoped rows) {rc_all:.4f} < {GPT_LABELER_BAR}"),
         (metrics["monotonic"], "calibration is not monotonic"),
         (
             metrics["nonempty_bins"] >= 2,
@@ -188,7 +189,7 @@ def _verdict(metrics: dict) -> str:
     if failed:
         return "NO-GO: " + "; ".join(failed) + "."
     return (
-        "GO (provisional): coverage, RC (all rows) and calibration pass."
+        "GO (provisional): coverage, RC (routable-scoped rows) and calibration pass."
         " NOT YET CHECKED: per-axis agreement (not wired in Phase A),"
         " systematic failure of any single decision class, cost/latency"
         " within budget, and the kernel-baseline comparison."
@@ -214,7 +215,7 @@ def _full_report(
         "",
         "## Routing correctness",
         "",
-        f"- RC (all joined rows, errors count as misses): {metrics['rc_all']:.4f}"
+        f"- RC (routable-scoped joined rows, errors count as misses): {metrics['rc_all']:.4f}"
         " <- compared to the bar",
         f"- RC (scored rows only): {metrics['rc_scored']:.4f}",
         f"- Coverage: {metrics['scored']}/{metrics['joined']} rows scored"

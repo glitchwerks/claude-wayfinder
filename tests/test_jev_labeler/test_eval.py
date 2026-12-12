@@ -238,7 +238,7 @@ def test_verdict_switches_between_go_and_no_go(corpus, tmp_path):
 
     assert _verdict(good.read_text(encoding="utf-8")).startswith("GO (provisional)")
     assert _verdict(bad.read_text(encoding="utf-8")).startswith(
-        "NO-GO: RC (all rows) 0.0000 < 0.7391"
+        "NO-GO: RC (routable-scoped rows) 0.0000 < 0.7391"
     )
 
 
@@ -442,7 +442,7 @@ def test_verdict_uses_rc_all_not_rc_scored_against_bar():
     v = _verdict_for({"rc_scored": 0.95, "rc_all": 0.70, "scored": 140,
                       "errors": 6, "coverage": 140 / 146})
     assert v.startswith("NO-GO")
-    assert "RC (all rows) 0.7000 < 0.7391" in v
+    assert "RC (routable-scoped rows) 0.7000 < 0.7391" in v
 
 
 def test_verdict_refuses_go_without_calibration_signal():
@@ -467,7 +467,7 @@ def test_report_shows_both_rc_figures():
          "monotonic": True, "nonempty_bins": 3}
     text = _full_report("m", m, 12, 0)
     assert "RC (scored rows only): 0.8000" in text
-    assert "RC (all joined rows" in text and "0.7000" in text
+    assert "RC (routable-scoped joined rows" in text and "0.7000" in text
 
 
 # --- PR #558 review: routable-scoped denominator + candidate-pool parity -----
@@ -526,7 +526,7 @@ def test_non_routable_gold_rows_excluded_from_scope_and_denominator(
     assert "Coverage: 30/30 rows scored" in text
     assert "scored 30 of 30 routable rows" in text
     assert "4 non-routable gold rows excluded" in text
-    assert "RC (all joined rows, errors count as misses): 1.0000" in text
+    assert "RC (routable-scoped joined rows, errors count as misses): 1.0000" in text
 
 
 def test_scope_routable_uses_build_agent_criteria_constant():

@@ -94,7 +94,8 @@ def summarize(rows: list[Row], preds: list[Prediction | JevError]) -> dict:
     """Headline metrics as a plain dict.
 
     Keys: ``rc_scored`` (correct / scored rows; alias ``routing_correctness``),
-    ``rc_all`` (correct / ALL joined rows, errors counting as misses: the
+    ``rc_all`` (correct / every joined row in the rows passed in, errors
+    counting as misses; the caller passes the routable-scoped set, the
     denominator the incumbent 0.7391 bar uses, so this is the figure to compare
     against it), ``joined`` (row count), ``coverage`` (scored / joined),
     ``scored``, ``errors``,
