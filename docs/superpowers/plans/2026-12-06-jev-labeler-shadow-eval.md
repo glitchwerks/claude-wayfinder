@@ -160,7 +160,7 @@
 
 Not a code task — the operator step that produces the verdict:
 
-1. Put the key in a gitignored `./.env` as `JEV_API_KEY=...` (`.env` already ignored).
+1. Export the key in the shell that runs step 2: `export JEV_API_KEY=...` (do not commit it; keep it out of shell history where practical).
 2. Pilot: `python -m spikes.jev_labeler --contexts docs/research/2026-06-17-heldout-contexts.jsonl --gold docs/research/2026-06-17-heldout-gold.jsonl --pilot-only`. Inspect the pilot report; proceed only if `passed`.
 3. Full run (drop `--pilot-only`); review RC vs 0.74, calibration monotonicity → record GO/NO-GO on #554.
 
