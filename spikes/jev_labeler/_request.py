@@ -13,7 +13,7 @@ from __future__ import annotations
 from ._corpus import Row, assert_redacted
 
 # Decision classes / structural targets, not delegatable agents.
-_NON_DELEGATABLE = frozenset(
+NON_DELEGATABLE = frozenset(
     {"self_handle", "self_handle_unaided", "mixed_content", "needs_more_detail"}
 )
 
@@ -42,7 +42,7 @@ def build_agent_criteria(catalog_agents: dict[str, str]) -> dict[str, str]:
     return {
         name: desc
         for name, desc in catalog_agents.items()
-        if name not in _NON_DELEGATABLE
+        if name not in NON_DELEGATABLE
     }
 
 

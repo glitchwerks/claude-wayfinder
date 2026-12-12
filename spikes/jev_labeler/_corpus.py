@@ -15,10 +15,11 @@ _DENY_PATTERNS: dict[str, re.Pattern[str]] = {
     "api-key-prefix": re.compile(r"\b(?:sk|pk|ghp|gho|xox[bap])[-_][A-Za-z0-9_-]{16,}"),
     "aws-key-id": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     # The value must not be a plain lowercase word (prose such as
-    # "token: validation"); digits, capitals or symbols make it a hit.
+    # "token: validation"); digits, capitals or symbols make it a hit. The key
+    # may be quoted (JSON/dict style: "api_key": "...") and so may the value.
     "key-assignment": re.compile(
-        r"(?i)\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]\s*"
-        r"(?-i:(?![a-z]+(?:\s|$)))\S{8,}"
+        r"(?i)\b(?:api[_-]?key|secret|token|password|passwd)\b[\"']?\s*[:=]\s*"
+        r"[\"']?(?-i:(?![a-z]+(?:\s|$)))\S{8,}"
     ),
     # High-entropy base64/hex blob: 32+ alnum chars mixing letters and
     # digits. Not preceded by a path char ([\w/.]) and not followed by

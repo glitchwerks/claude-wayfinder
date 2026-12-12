@@ -200,3 +200,17 @@ def test_pilot_slice_seed_changes_selection_and_small_input() -> None:
     ids1 = [r.corpus_id for r in pilot_slice(rows, n=8, seed=1)]
     assert ids0 != ids1
     assert len(pilot_slice(rows[:3], n=20)) == 3
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Check {"api_key": "sk-REALSECRET"}',
+        "Check {'api_key': 'sk-REALSECRET'}",
+        'cfg = {"password": "hunter2hunter2"}',
+        '"token":"aB3xZ9qP1wE7"',
+    ],
+)
+def test_quoted_key_json_secret_assignment_rejected(text: str) -> None:
+    with pytest.raises(RedactionError):
+        assert_redacted(_row(1, "code-writer", "build", text=text))

@@ -53,6 +53,14 @@ class MissingKeyError(RuntimeError):
     """``JEV_API_KEY`` is absent or empty."""
 
 
+class InvalidKeyError(MissingKeyError):
+    """``JEV_API_KEY`` contains characters that are illegal in an HTTP header.
+
+    Subclasses :class:`MissingKeyError` so it aborts the run like a missing
+    key. The message is constant: it never contains the key.
+    """
+
+
 class ApiError(RuntimeError):
     """HTTP/transport failure (after bounded retry for transient ones)."""
 
@@ -80,6 +88,20 @@ class JevError:
     detail: str
 
 
+def _check_key_header_safe(key: str) -> None:
+    """Reject a key that cannot be sent in an ``Authorization`` header.
+
+    CR/LF/control or non-ASCII characters make ``http.client`` raise a
+    ``ValueError`` whose message embeds the whole header (the key). Checking
+    first, outside any ``except`` block, keeps the key out of every message
+    and leaves ``__cause__``/``__context__`` as None.
+    """
+    if not key.isascii() or any(ord(c) < 0x20 or ord(c) == 0x7F for c in key):
+        raise InvalidKeyError(
+            f"{KEY_ENV} contains characters that are invalid in an HTTP header"
+        )
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse redirects so the Authorization header is never forwarded."""
 
@@ -94,8 +116,10 @@ class JevClient:
     """Minimal Jev Choice-question client."""
 
     def __init__(self, *, model: str, timeout: float = 10.0) -> None:
-        if not os.environ.get(KEY_ENV):
+        key = os.environ.get(KEY_ENV)
+        if not key:
             raise MissingKeyError(f"{KEY_ENV} is not set")
+        _check_key_header_safe(key)
         self.model = model
         self.timeout = timeout
         self.url = os.environ.get(URL_ENV) or JEV_API_URL_DEFAULT
@@ -120,6 +144,7 @@ class JevClient:
         key = os.environ.get(KEY_ENV)
         if not key:
             raise MissingKeyError(f"{KEY_ENV} is not set")
+        _check_key_header_safe(key)  # before any header is built
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             req = urllib.request.Request(
                 self.url,

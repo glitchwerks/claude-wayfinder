@@ -468,3 +468,97 @@ def test_report_shows_both_rc_figures():
     text = _full_report("m", m, 12, 0)
     assert "RC (scored rows only): 0.8000" in text
     assert "RC (all joined rows" in text and "0.7000" in text
+
+
+# --- PR #558 review: routable-scoped denominator + candidate-pool parity -----
+
+NON_ROUTABLE_GOLD = ["self_handle", "self_handle_unaided", "mixed_content",
+                     "needs_more_detail"]
+
+
+def _mixed_corpus(tmp_path, monkeypatch, n_routable=30, n_non=4):
+    """Routable rows 0..n-1 plus non-routable gold rows with ids 100+."""
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(
+        json.dumps({"entries": [
+            {"name": n, "kind": "agent", "description": d}
+            for n, d in CATALOG_AGENTS.items()
+        ]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DISPATCH_CATALOG_PATH", str(catalog))
+    ids = list(range(n_routable)) + [100 + i for i in range(n_non)]
+    ctx, gold = [], []
+    for i in ids:
+        ga = ("code-writer" if i % 2 == 0 else "debugger") if i < 100 else (
+            NON_ROUTABLE_GOLD[(i - 100) % 4])
+        ctx.append(json.dumps({"corpus_id": i, "input": {
+            "task_description": f"Fix retry bug number {i}"}}))
+        gold.append(json.dumps({
+            "corpus_id": i, "gold_agent": ga, "domain": "code",
+            "posture": "build", "is_any": False, "confidence": "high",
+            "disputed": False}))
+    c, g = tmp_path / "ctx.jsonl", tmp_path / "gold.jsonl"
+    c.write_text("\n".join(ctx), encoding="utf-8")
+    g.write_text("\n".join(gold), encoding="utf-8")
+    return str(c), str(g)
+
+
+def test_non_routable_gold_rows_excluded_from_scope_and_denominator(
+    tmp_path, monkeypatch
+):
+    contexts, gold = _mixed_corpus(tmp_path, monkeypatch)
+    seen: list[int] = []
+
+    class Recording(ParityClient):
+        def classify(self, body, valid_agents):
+            seen.append(_row_id(body))
+            return super().classify(body, valid_agents)
+
+    out = tmp_path / "report.md"
+    code = run_eval(contexts, gold, model="m", out_path=str(out),
+                    client=Recording(wrong=False))
+
+    assert code == EXIT_OK
+    assert len(seen) == 20 + 30  # pilot + 30 routable rows, never the 4 others
+    assert all(i < 100 for i in seen)  # pilot slice is scoped too
+    text = out.read_text(encoding="utf-8")
+    assert "Coverage: 30/30 rows scored" in text
+    assert "scored 30 of 30 routable rows" in text
+    assert "4 non-routable gold rows excluded" in text
+    assert "RC (all joined rows, errors count as misses): 1.0000" in text
+
+
+def test_scope_routable_uses_build_agent_criteria_constant():
+    from spikes.jev_labeler import _request
+    from spikes.jev_labeler._eval import scope_routable
+
+    class R:
+        def __init__(self, g):
+            self.gold_agent = g
+
+    rows = [R("code-writer"), *(R(g) for g in sorted(_request.NON_DELEGATABLE))]
+    assert [r.gold_agent for r in scope_routable(rows)] == ["code-writer"]
+
+
+def test_catalog_excludes_non_routable_and_dormant_plugin_agents(
+    tmp_path, monkeypatch
+):
+    from spikes.jev_labeler._eval import load_catalog_agents
+
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({"entries": [
+        {"name": "code-writer", "kind": "agent", "source": "owned",
+         "routable": True, "description": "Writes code."},
+        {"name": "general-purpose", "kind": "agent", "source": "owned",
+         "routable": False, "description": "The router."},
+        {"name": "dormant", "kind": "agent", "source": "plugin",
+         "routable": True, "description": "Dormant plugin agent."},
+        {"name": "Explore", "kind": "agent", "source": "builtin",
+         "description": "Builtin."},
+        {"name": "python", "kind": "skill", "source": "owned",
+         "description": "skill"},
+    ]}), encoding="utf-8")
+    monkeypatch.setenv("DISPATCH_CATALOG_PATH", str(catalog))
+
+    assert set(load_catalog_agents()) == {"code-writer", "Explore"}

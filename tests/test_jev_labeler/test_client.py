@@ -336,3 +336,29 @@ def test_redirect_not_followed_and_key_not_forwarded(monkeypatch):
     assert len(seen) == 1
     assert "evil.example" not in seen[0].full_url
     assert exc.value.__context__ is None
+
+
+@pytest.mark.parametrize("suffix", ["\n", "\r\n", "\r", "\x1b", "\u00e9"])
+def test_key_with_header_invalid_chars_rejected_before_request(monkeypatch, suffix):
+    """A CR/LF/control key must never reach header construction (PR #558)."""
+    client = JevClient(model="m")
+    bad_key = SENTINEL_KEY + suffix
+    monkeypatch.setenv("JEV_API_KEY", bad_key)
+
+    def must_not_be_called(req, timeout=None):  # pragma: no cover
+        raise AssertionError("request must not be built/sent for an invalid key")
+
+    monkeypatch.setattr(_client._OPENER, "open", must_not_be_called)
+    with pytest.raises(MissingKeyError) as exc:
+        client.classify(BODY, VALID)
+    assert SENTINEL_KEY not in str(exc.value)
+    assert SENTINEL_KEY not in repr(exc.value)
+    assert exc.value.__cause__ is None
+    assert exc.value.__context__ is None
+
+
+def test_key_with_trailing_newline_rejected_at_construction(monkeypatch):
+    monkeypatch.setenv("JEV_API_KEY", SENTINEL_KEY + "\n")
+    with pytest.raises(MissingKeyError) as exc:
+        JevClient(model="m")
+    assert SENTINEL_KEY not in str(exc.value)

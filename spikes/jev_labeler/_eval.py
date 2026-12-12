@@ -17,6 +17,8 @@ import json
 import os
 from pathlib import Path
 
+from claude_wayfinder.match_filters import is_agent_routable
+
 from ._client import (
     ApiError,
     JevClient,
@@ -25,10 +27,10 @@ from ._client import (
     MissingKeyError,
     Prediction,
 )
-from ._corpus import RedactionError, load_rows, pilot_slice
+from ._corpus import RedactionError, Row, load_rows, pilot_slice
 from ._metrics import summarize
 from ._pilot import PilotResult, run_pilot
-from ._request import build_agent_criteria, build_request
+from ._request import NON_DELEGATABLE, build_agent_criteria, build_request
 
 EXIT_OK = 0
 EXIT_PILOT_FAILED = 1
@@ -58,13 +60,34 @@ def _catalog_path() -> Path:
 
 
 def load_catalog_agents() -> dict[str, str]:
-    """Return ``{agent_name: description}`` from the live dispatch catalog."""
+    """Return ``{agent_name: description}`` for routable catalog agents.
+
+    Filtered with the matcher's own ``is_agent_routable`` so the candidate
+    pool matches the incumbent's (no router agent, no dormant plugin agents).
+    """
     data = json.loads(_catalog_path().read_text(encoding="utf-8"))
     return {
         e["name"]: (e.get("description") or "").strip()
         for e in data.get("entries", [])
-        if e.get("kind") == "agent" and e.get("name")
+        if e.get("kind") == "agent"
+        and e.get("name")
+        and is_agent_routable(
+            name=e["name"],
+            kind="agent",
+            source=e.get("source") or "owned",
+            routable=e.get("routable", True),
+        )
     }
+
+
+def scope_routable(rows: list[Row]) -> list[Row]:
+    """Drop gold rows Jev structurally cannot output (the incumbent's scope).
+
+    The 0.7391 bar is measured on routable rows only; gold targets in
+    ``NON_DELEGATABLE`` are removed from the criteria so they would be
+    unavoidable misses.
+    """
+    return [r for r in rows if r.gold_agent not in NON_DELEGATABLE]
 
 
 def _run_batch(rows, client, criteria, model) -> list[Prediction | JevError]:
@@ -172,7 +195,9 @@ def _verdict(metrics: dict) -> str:
     )
 
 
-def _full_report(model: str, metrics: dict, n_rows: int, join_miss: int) -> str:
+def _full_report(
+    model: str, metrics: dict, n_rows: int, join_miss: int, n_excluded: int = 0
+) -> str:
     verdict = _verdict(metrics)
     monotonic = metrics["monotonic"]
     lines = _header(model, "Jev labeler shadow-eval: held-out report")
@@ -194,7 +219,10 @@ def _full_report(model: str, metrics: dict, n_rows: int, join_miss: int) -> str:
         f"- RC (scored rows only): {metrics['rc_scored']:.4f}",
         f"- Coverage: {metrics['scored']}/{metrics['joined']} rows scored"
         f" ({metrics['coverage']:.1%}; floor {MIN_COVERAGE:.0%})",
-        f"- GPT-labeler bar: {GPT_LABELER_BAR} (all-gold-rows denominator)",
+        f"- Scope: scored {metrics['scored']} of {metrics['joined']} routable"
+        f" rows ({n_excluded} non-routable gold rows excluded to match the"
+        " incumbent 138-row scope)",
+        f"- GPT-labeler bar: {GPT_LABELER_BAR} (routable-scoped denominator)",
         "",
         "## Per-axis agreement",
         "",
@@ -260,6 +288,10 @@ def run_eval(
     if client is None:
         client = JevClient(model=model)
 
+    all_rows = rows
+    rows = scope_routable(all_rows)  # same scope for pilot slice and full batch
+    n_excluded = len(all_rows) - len(rows)
+
     pilot = run_pilot(pilot_slice(rows), client, criteria, model=model)
     if pilot_only or not pilot.passed:
         _write(
@@ -276,5 +308,8 @@ def run_eval(
 
     preds = _run_batch(rows, client, criteria, model)
     metrics = summarize(rows, preds)
-    _write(out_path, _full_report(model, metrics, len(rows), len(unmatched)))
+    _write(
+        out_path,
+        _full_report(model, metrics, len(all_rows), len(unmatched), n_excluded),
+    )
     return EXIT_OK
