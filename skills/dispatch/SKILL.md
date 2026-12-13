@@ -254,7 +254,12 @@ PY="${CLAUDE_PLUGIN_DATA}/venv/Scripts/python.exe"   # Windows
 # includes "off", "disabled", an empty string, and any malformed or
 # whitespace-padded value (e.g. " false "). Absent (unset) also fails
 # open to enabled.
-export DISPATCH_SHADOW="${user_config.shadow_enabled}"
+#
+# Single-quoted on purpose (#543): if Claude Code leaves the placeholder
+# unsubstituted, bash would abort on `${user_config...}` with "bad
+# substitution". Single quotes keep it a literal string instead, which the
+# matcher treats as fail-open ON — the same as the declared default.
+export DISPATCH_SHADOW='${user_config.shadow_enabled}'
 
 # DISPATCH_HARD_ROUTING_DOMAINS is the surgical serving gate: a comma-
 # separated set of domain tokens such as "is_any" or "is_any,code".

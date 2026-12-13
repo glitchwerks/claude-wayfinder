@@ -13,8 +13,9 @@
   "userConfig": {
     "shadow_enabled": {
       "type": "boolean",
-      "title": "Enable shadow-mode dispatch telemetry",
-      "description": "When on (default), the matcher computes and logs a second, telemetry-only routing decision alongside the live one for offline comparison. Purely diagnostic — it never changes which agent or skill is actually dispatched. Turn off to skip the extra compute."
+      "title": "Enable v3 (Compose) route compute",
+      "description": "When on (default), the matcher computes the v3 two-axis route alongside the lexical decision and logs both. The v3 route is served live only for domains enabled by DISPATCH_HARD_ROUTING_DOMAINS; otherwise it is telemetry-only. Turn off to skip the compute entirely, which always serves the lexical decision.",
+      "default": true
     }
   }
 }
