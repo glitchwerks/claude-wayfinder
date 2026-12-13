@@ -255,11 +255,18 @@ PY="${CLAUDE_PLUGIN_DATA}/venv/Scripts/python.exe"   # Windows
 # whitespace-padded value (e.g. " false "). Absent (unset) also fails
 # open to enabled.
 #
+# An inherited DISPATCH_SHADOW (e.g. from the settings.json `env` block)
+# always wins; the userConfig value is only a fallback, so an explicit
+# opt-out is never overwritten (#543).
+#
 # Single-quoted on purpose (#543): if Claude Code leaves the placeholder
 # unsubstituted, bash would abort on `${user_config...}` with "bad
 # substitution". Single quotes keep it a literal string instead, which the
 # matcher treats as fail-open ON — the same as the declared default.
-export DISPATCH_SHADOW='${user_config.shadow_enabled}'
+if [ -z "${DISPATCH_SHADOW+x}" ]; then
+  DISPATCH_SHADOW='${user_config.shadow_enabled}'
+fi
+export DISPATCH_SHADOW
 
 # DISPATCH_HARD_ROUTING_DOMAINS is the surgical serving gate: a comma-
 # separated set of domain tokens such as "is_any" or "is_any,code".
