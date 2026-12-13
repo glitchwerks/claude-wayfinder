@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`DISPATCH_SHADOW` export in the dispatch skill** (#543) — no longer
+  aborts with bash `bad substitution` when the `shadow_enabled`
+  placeholder is not substituted. `shadow_enabled` now declares
+  `default: true`, and the README clarifies that setting
+  `DISPATCH_SHADOW` in the process environment (e.g. the `env` block of
+  `~/.claude/settings.json`) is the reliable opt-out.
+
 ## [2.0.0] - 2026-08-02
 
 Major release: Matcher v3 hard-routing cutover. **Ships defaulting
