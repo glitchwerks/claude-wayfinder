@@ -8,10 +8,16 @@ shared glitchwerks/plugins hub marketplace (Issue #147).
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from claude_wayfinder.match._main import _shadow_enabled
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -19,6 +25,7 @@ import pytest
 
 _REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 _PLUGIN_JSON: Path = _REPO_ROOT / ".claude-plugin" / "plugin.json"
+_DISPATCH_SKILL: Path = _REPO_ROOT / "skills" / "dispatch" / "SKILL.md"
 
 
 # ---------------------------------------------------------------------------
@@ -280,6 +287,135 @@ class TestPluginManifestUserConfigShadowEnabled:
         assert isinstance(description, str) and description.strip(), (
             "userConfig.shadow_enabled 'description' must be a non-empty "
             "string."
+        )
+
+
+# ---------------------------------------------------------------------------
+# Regression — shadow_enabled default + safe export quoting (Issue #543)
+# ---------------------------------------------------------------------------
+
+_PLACEHOLDER = "${user_config.shadow_enabled}"
+
+
+def _dispatch_shadow_export_line() -> str:
+    """Return the DISPATCH_SHADOW export line from SKILL.md's Running block.
+
+    Parses the fenced bash block under the ``## Running`` heading and
+    returns the single line that exports ``DISPATCH_SHADOW``.
+
+    Returns:
+        The export line, stripped of surrounding whitespace.
+    """
+    text = _DISPATCH_SKILL.read_text(encoding="utf-8")
+    section = re.search(r"^## Running\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    assert section, "SKILL.md must have a '## Running' section."
+    block = re.search(r"```bash\n(.*?)```", section.group(1), re.S)
+    assert block, "'## Running' must contain a fenced bash block."
+    lines = [
+        ln.strip()
+        for ln in block.group(1).splitlines()
+        if re.match(r"\s*export\s+DISPATCH_SHADOW=", ln)
+    ]
+    assert len(lines) == 1, (
+        f"Expected exactly one DISPATCH_SHADOW export line, got {lines!r}."
+    )
+    return lines[0]
+
+
+def _run_export_line(line: str) -> subprocess.CompletedProcess[str]:
+    """Run ``line`` in bash, then print the resulting DISPATCH_SHADOW.
+
+    Args:
+        line: The shell export line to execute.
+
+    Returns:
+        The completed process (stdout holds the exported value).
+    """
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash not available")
+    env = {k: v for k, v in os.environ.items() if k != "DISPATCH_SHADOW"}
+    return subprocess.run(
+        # && so a failed export gives a non-zero exit (bash -c otherwise
+        # carries on to the next line and reports 0).
+        [bash, "-c", f'{line} && printf %s "$DISPATCH_SHADOW"'],
+        capture_output=True,
+        encoding="utf-8",
+        env=env,
+        check=False,
+    )
+
+
+class TestShadowEnabledRegression543:
+    """Regression tests for Issue #543 (bad substitution on export).
+
+    An unsubstituted ``${user_config.shadow_enabled}`` placeholder inside
+    double quotes made bash abort with ``bad substitution``. The manifest
+    must declare a default and the export must be safe unsubstituted.
+    """
+
+    def test_shadow_enabled_default_is_true(
+        self, plugin_manifest: dict[str, Any]
+    ) -> None:
+        """Verify 'userConfig.shadow_enabled.default' is exactly True (#543).
+
+        Args:
+            plugin_manifest: The parsed plugin.json dict (from fixture).
+        """
+        shadow_cfg = plugin_manifest.get("userConfig", {}).get(
+            "shadow_enabled", {}
+        )
+        assert shadow_cfg.get("default") is True, (
+            "userConfig.shadow_enabled must declare 'default': true, got "
+            f"{shadow_cfg.get('default')!r} (Issue #543)."
+        )
+
+    def test_unsubstituted_export_line_exits_zero(self) -> None:
+        """Verify the export line runs cleanly unsubstituted (#543).
+
+        The placeholder is left as-is; bash must not abort with
+        ``bad substitution``.
+        """
+        result = _run_export_line(_dispatch_shadow_export_line())
+        assert result.returncode == 0, (
+            "Unsubstituted DISPATCH_SHADOW export must not fail; got "
+            f"exit {result.returncode}: {result.stderr!r} (Issue #543)."
+        )
+
+    def test_unsubstituted_value_fails_open_on(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Verify the unsubstituted value leaves shadow ON (fail-open) (#543).
+
+        Args:
+            monkeypatch: Pytest fixture used to set the env var.
+        """
+        result = _run_export_line(_dispatch_shadow_export_line())
+        assert result.returncode == 0, result.stderr
+        monkeypatch.setenv("DISPATCH_SHADOW", result.stdout)
+        assert _shadow_enabled() is True, (
+            f"Value {result.stdout!r} must be treated as ON (Issue #543)."
+        )
+
+    def test_substituted_false_still_opts_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Verify a substituted ``false`` still disables shadow (#543).
+
+        Simulates Claude Code substitution; the configured opt-out must
+        survive the quoting.
+
+        Args:
+            monkeypatch: Pytest fixture used to set the env var.
+        """
+        line = _dispatch_shadow_export_line()
+        assert _PLACEHOLDER in line, "Export line must carry the placeholder."
+        result = _run_export_line(line.replace(_PLACEHOLDER, "false"))
+        assert result.returncode == 0, result.stderr
+        monkeypatch.setenv("DISPATCH_SHADOW", result.stdout)
+        assert _shadow_enabled() is False, (
+            f"Substituted value {result.stdout!r} must disable shadow "
+            "(Issue #543)."
         )
 
 
