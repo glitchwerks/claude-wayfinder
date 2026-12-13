@@ -329,7 +329,13 @@ export DISPATCH_SHADOW=0   # or "false" / "no" — disables shadow compute
 - Only an exact case-insensitive match of `0`, `false`, or `no` resolves to **OFF**.
 - When OFF, shadow compute is skipped entirely — not computed and then discarded — and the log entry omits the `shadow` key.
 
-The same toggle is exposed as the `shadow_enabled` plugin `userConfig` field for users who configure the plugin through Claude Code's settings UI rather than a shell env var; it is plumbed through to `DISPATCH_SHADOW` at the matcher-launch site.
+The same toggle is declared as the `shadow_enabled` plugin `userConfig` field (default on), but substitution of that field into the dispatch skill is not guaranteed — Claude Code has been observed leaving the placeholder unsubstituted (#543), in which case the matcher fails open to **ON**. To reliably disable shadow compute, set `DISPATCH_SHADOW` in the process environment, for example in the `env` block of `~/.claude/settings.json`:
+
+```json
+{"env": {"DISPATCH_SHADOW": "0"}}
+```
+
+Because Compose is only computed inside this gate, `DISPATCH_SHADOW=0` also disables hard routing for every domain.
 
 ## Hard-routing rollout (`DISPATCH_HARD_ROUTING_DOMAINS`)
 
