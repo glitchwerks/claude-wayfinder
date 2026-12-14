@@ -961,3 +961,85 @@ test("check-agent-dispatch-pairing: same-turn tool dispatch recorded by log-skil
     "same-turn tool dispatch (empty history, sidecar only) must be router_mediated"
   );
 });
+
+// ── A same-turn dispatch authorizes only the first Agent call after it ───────
+// Several Agent calls in one assistant turn share the same (completed-turn)
+// conversation_history and the same sidecar entry. Only the first may ride the
+// dispatch; the rest are bypass. A fresh dispatch re-authorizes one more call.
+
+const SKILL_DISPATCH = "claude-wayfinder:dispatch";
+
+/** Run log-skill-invocation.js (PostToolUse) so a same-turn dispatch lands in the sidecar. */
+function logSameTurnDispatch(dir, sidecarPath, sessionId, toolName, toolInput) {
+  const logged = spawnSync(process.execPath, [path.join(HOOKS_DIR, "log-skill-invocation.js")], {
+    input: JSON.stringify({
+      session_id: sessionId,
+      tool_name: toolName,
+      tool_input: toolInput,
+      conversation_history: [],
+    }),
+    encoding: "utf8",
+    timeout: 10_000,
+    env: {
+      ...process.env,
+      SKILL_SIDECAR_PATH: sidecarPath,
+      DISPATCH_LOG_PATH: path.join(dir, "dispatch-log.jsonl"),
+    },
+  });
+  assert.equal(logged.status, 0, `stderr: ${logged.stderr}`);
+  assert.ok(fs.existsSync(sidecarPath), "dispatch must be written to the sidecar");
+}
+
+function runAgent(sessionId, driftPath, sidecarPath) {
+  const result = runHook(
+    { ...agentPayload([]), session_id: sessionId },
+    { ROUTER_DRIFT_PATH: driftPath, SKILL_SIDECAR_PATH: sidecarPath }
+  );
+  assert.equal(result.exitCode, 0, `stderr: ${result.stderr}`);
+}
+
+test("check-agent-dispatch-pairing: same-turn Skill dispatch authorizes only the first Agent call → second is bypass", () => {
+  const dir = tmpDir();
+  const sidecarPath = path.join(dir, "recent-skill-invocations.jsonl");
+  const sessionId = "same-turn-skill-once";
+  logSameTurnDispatch(dir, sidecarPath, sessionId, "Skill", { skill: SKILL_DISPATCH });
+
+  const driftPath = tmpDriftPath();
+  runAgent(sessionId, driftPath, sidecarPath);
+  assert.deepEqual(readDriftEvents(driftPath), [], "first Agent call is router_mediated");
+
+  runAgent(sessionId, driftPath, sidecarPath);
+  const events = readDriftEvents(driftPath);
+  assert.equal(events.length, 1, "second Agent call must emit a drift event");
+  assert.equal(events[0].category, "bypass");
+});
+
+test("check-agent-dispatch-pairing: same-turn tool dispatch authorizes only the first Agent call → second is bypass", () => {
+  const dir = tmpDir();
+  const sidecarPath = path.join(dir, "recent-skill-invocations.jsonl");
+  const sessionId = "same-turn-tool-once";
+  logSameTurnDispatch(dir, sidecarPath, sessionId, TOOL_DISPATCH, {});
+
+  const driftPath = tmpDriftPath();
+  runAgent(sessionId, driftPath, sidecarPath);
+  assert.deepEqual(readDriftEvents(driftPath), [], "first Agent call is router_mediated");
+
+  runAgent(sessionId, driftPath, sidecarPath);
+  const events = readDriftEvents(driftPath);
+  assert.equal(events.length, 1, "second Agent call must emit a drift event");
+  assert.equal(events[0].category, "bypass");
+});
+
+test("check-agent-dispatch-pairing: a new same-turn dispatch re-authorizes the next Agent call", () => {
+  const dir = tmpDir();
+  const sidecarPath = path.join(dir, "recent-skill-invocations.jsonl");
+  const sessionId = "same-turn-reauthorize";
+  const driftPath = tmpDriftPath();
+
+  logSameTurnDispatch(dir, sidecarPath, sessionId, "Skill", { skill: SKILL_DISPATCH });
+  runAgent(sessionId, driftPath, sidecarPath);
+  logSameTurnDispatch(dir, sidecarPath, sessionId, TOOL_DISPATCH, {});
+  runAgent(sessionId, driftPath, sidecarPath);
+
+  assert.deepEqual(readDriftEvents(driftPath), [], "each dispatch authorizes one Agent call");
+});

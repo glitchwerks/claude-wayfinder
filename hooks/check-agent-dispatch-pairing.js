@@ -95,6 +95,33 @@ function resolveSidecarPath() {
   return path.join(home, ".claude", "state", "recent-skill-invocations.jsonl");
 }
 
+/** Sidecar entry kind marking a same-turn dispatch as already used by an Agent call. */
+const AGENT_CONSUMED_KIND = "agent_consumed";
+
+/**
+ * Record that an Agent call consumed the same-turn dispatch, so the next Agent
+ * call in the same turn (same conversation_history) classifies as bypass.
+ * Never throws — a write failure must not block the hook.
+ *
+ * @param {string} sessionId
+ * @param {number} currentHistoryCount - Keeps the marker "same-turn" for the reader's filter
+ * @param {string} sidecarPath
+ */
+function appendAgentConsumedMarker(sessionId, currentHistoryCount, sidecarPath) {
+  try {
+    fs.mkdirSync(path.dirname(sidecarPath), { recursive: true });
+    const marker = {
+      session_id: sessionId,
+      kind: AGENT_CONSUMED_KIND,
+      event_count_at_fire: currentHistoryCount,
+      ts: new Date().toISOString(),
+    };
+    fs.appendFileSync(sidecarPath, `${JSON.stringify(marker)}\n`);
+  } catch (_) {
+    // Fail-open: swallow disk errors.
+  }
+}
+
 /**
  * Read same-turn sidecar entries for the given session.
  *
@@ -137,6 +164,9 @@ function readSameTurnSidecarEvents(sessionId, currentHistoryCount, sidecarPath) 
 
     // Convert to the same shape as extractToolEventsRich output
     return sameTurn.map((e) => {
+      // A consumption marker (written by this hook) stands for an Agent call
+      // that already rode an earlier same-turn dispatch.
+      if (e.kind === AGENT_CONSUMED_KIND) return { toolName: "Agent" };
       const ev = { toolName: "Skill" };
       if (typeof e.skill === "string") ev.skillName = e.skill;
       return ev;
@@ -351,7 +381,11 @@ if (require.main === module) {
       const driftPath = resolveDriftPath();
 
       if (category === "router_mediated") {
-        // Correct routing — no event, silent no-op.
+        // Correct routing — no event. If it rode a same-turn sidecar dispatch,
+        // mark that dispatch consumed so later Agent calls this turn are bypass.
+        if (sidecarEvents.length > 0) {
+          appendAgentConsumedMarker(sessionId, currentHistoryCount, resolveSidecarPath());
+        }
         return;
       }
 
