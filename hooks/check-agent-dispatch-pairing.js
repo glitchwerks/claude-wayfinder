@@ -35,6 +35,12 @@ const parseInput = require("./parse-input");
 // Lazy load bareSkillName for dispatch sentinel normalization. Fail-open:
 // if the module is unavailable, _bareSkillName falls back to the identity
 // function so classifyDispatchRich degrades to bare-name-only matching.
+let _isDispatchToolName = () => false;
+try {
+  ({ isDispatchToolName: _isDispatchToolName } = require("./lib/dispatch-tool"));
+} catch (_) {
+  // Fail-open: without the predicate, tool-based dispatch is simply not recognised.
+}
 let _bareSkillName = (name) => (typeof name === "string" ? name : "");
 try {
   ({ bareSkillName: _bareSkillName } = require("./lib/skill-name"));
@@ -89,6 +95,33 @@ function resolveSidecarPath() {
   return path.join(home, ".claude", "state", "recent-skill-invocations.jsonl");
 }
 
+/** Sidecar entry kind marking a same-turn dispatch as already used by an Agent call. */
+const AGENT_CONSUMED_KIND = "agent_consumed";
+
+/**
+ * Record that an Agent call consumed the same-turn dispatch, so the next Agent
+ * call in the same turn (same conversation_history) classifies as bypass.
+ * Never throws — a write failure must not block the hook.
+ *
+ * @param {string} sessionId
+ * @param {number} currentHistoryCount - Keeps the marker "same-turn" for the reader's filter
+ * @param {string} sidecarPath
+ */
+function appendAgentConsumedMarker(sessionId, currentHistoryCount, sidecarPath) {
+  try {
+    fs.mkdirSync(path.dirname(sidecarPath), { recursive: true });
+    const marker = {
+      session_id: sessionId,
+      kind: AGENT_CONSUMED_KIND,
+      event_count_at_fire: currentHistoryCount,
+      ts: new Date().toISOString(),
+    };
+    fs.appendFileSync(sidecarPath, `${JSON.stringify(marker)}\n`);
+  } catch (_) {
+    // Fail-open: swallow disk errors.
+  }
+}
+
 /**
  * Read same-turn sidecar entries for the given session.
  *
@@ -131,6 +164,9 @@ function readSameTurnSidecarEvents(sessionId, currentHistoryCount, sidecarPath) 
 
     // Convert to the same shape as extractToolEventsRich output
     return sameTurn.map((e) => {
+      // A consumption marker (written by this hook) stands for an Agent call
+      // that already rode an earlier same-turn dispatch.
+      if (e.kind === AGENT_CONSUMED_KIND) return { toolName: "Agent" };
       const ev = { toolName: "Skill" };
       if (typeof e.skill === "string") ev.skillName = e.skill;
       return ev;
@@ -160,7 +196,10 @@ function extractToolEventsRich(history) {
     if (!Array.isArray(content)) continue;
     for (const block of content) {
       if (block?.type === "tool_use" && typeof block?.name === "string") {
-        const entry = { toolName: block.name };
+        // A dispatch-tool call counts exactly like Skill(dispatch).
+        const entry = _isDispatchToolName(block.name)
+          ? { toolName: "Skill", skillName: "dispatch" }
+          : { toolName: block.name };
         if (block.name === "Skill" && typeof block.input?.skill === "string") {
           entry.skillName = block.input.skill;
         }
@@ -342,7 +381,10 @@ if (require.main === module) {
       const driftPath = resolveDriftPath();
 
       if (category === "router_mediated") {
-        // Correct routing — no event, silent no-op.
+        // Correct routing — no event. Mark the dispatch consumed (whether it
+        // is in history or the same-turn sidecar) so later Agent calls this
+        // turn classify as bypass.
+        appendAgentConsumedMarker(sessionId, currentHistoryCount, resolveSidecarPath());
         return;
       }
 
