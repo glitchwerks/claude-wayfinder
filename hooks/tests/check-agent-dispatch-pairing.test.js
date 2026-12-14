@@ -970,13 +970,13 @@ test("check-agent-dispatch-pairing: same-turn tool dispatch recorded by log-skil
 const SKILL_DISPATCH = "claude-wayfinder:dispatch";
 
 /** Run log-skill-invocation.js (PostToolUse) so a same-turn dispatch lands in the sidecar. */
-function logSameTurnDispatch(dir, sidecarPath, sessionId, toolName, toolInput) {
+function logSameTurnDispatch(dir, sidecarPath, sessionId, toolName, toolInput, history = []) {
   const logged = spawnSync(process.execPath, [path.join(HOOKS_DIR, "log-skill-invocation.js")], {
     input: JSON.stringify({
       session_id: sessionId,
       tool_name: toolName,
       tool_input: toolInput,
-      conversation_history: [],
+      conversation_history: history,
     }),
     encoding: "utf8",
     timeout: 10_000,
@@ -1042,4 +1042,66 @@ test("check-agent-dispatch-pairing: a new same-turn dispatch re-authorizes the n
   runAgent(sessionId, driftPath, sidecarPath);
 
   assert.deepEqual(readDriftEvents(driftPath), [], "each dispatch authorizes one Agent call");
+});
+
+// ── A dispatch in an earlier turn (history) authorizes only one Agent call ───
+// When the dispatch is in completed-turn conversation_history and the current
+// turn issues two Agent calls, both hook invocations receive the same history
+// (dispatch present, no Agent call after it). Only the first may ride it.
+
+/** Run one Agent PreToolUse invocation against a fixed history and sidecar. */
+function runAgentWithHistory(history, sessionId, driftPath, sidecarPath) {
+  const result = runHook(
+    { ...agentPayload(history), session_id: sessionId },
+    { ROUTER_DRIFT_PATH: driftPath, SKILL_SIDECAR_PATH: sidecarPath }
+  );
+  assert.equal(result.exitCode, 0, `stderr: ${result.stderr}`);
+}
+
+test("check-agent-dispatch-pairing: Skill dispatch in history authorizes only the first Agent call → second is bypass", () => {
+  const dir = tmpDir();
+  const sidecarPath = path.join(dir, "recent-skill-invocations.jsonl");
+  const sessionId = "history-skill-once";
+  const history = [skillEntry(SKILL_DISPATCH)];
+  const driftPath = tmpDriftPath();
+
+  runAgentWithHistory(history, sessionId, driftPath, sidecarPath);
+  assert.deepEqual(readDriftEvents(driftPath), [], "first Agent call is router_mediated");
+
+  runAgentWithHistory(history, sessionId, driftPath, sidecarPath);
+  const events = readDriftEvents(driftPath);
+  assert.equal(events.length, 1, "second Agent call must emit a drift event");
+  assert.equal(events[0].category, "bypass");
+});
+
+test("check-agent-dispatch-pairing: tool dispatch in history authorizes only the first Agent call → second is bypass", () => {
+  const dir = tmpDir();
+  const sidecarPath = path.join(dir, "recent-skill-invocations.jsonl");
+  const sessionId = "history-tool-once";
+  const history = [toolEntry(TOOL_DISPATCH)];
+  const driftPath = tmpDriftPath();
+
+  runAgentWithHistory(history, sessionId, driftPath, sidecarPath);
+  assert.deepEqual(readDriftEvents(driftPath), [], "first Agent call is router_mediated");
+
+  runAgentWithHistory(history, sessionId, driftPath, sidecarPath);
+  const events = readDriftEvents(driftPath);
+  assert.equal(events.length, 1, "second Agent call must emit a drift event");
+  assert.equal(events[0].category, "bypass");
+});
+
+test("check-agent-dispatch-pairing: one Agent per dispatch across turns stays clean (history pair + fresh same-turn dispatch)", () => {
+  const dir = tmpDir();
+  const sidecarPath = path.join(dir, "recent-skill-invocations.jsonl");
+  const sessionId = "history-then-fresh-dispatch";
+  const driftPath = tmpDriftPath();
+  // Turn 1: dispatch + Agent, both completed. Current turn: fresh dispatch + one Agent.
+  const history = [skillEntry(SKILL_DISPATCH), agentEntry()];
+
+  // PostToolUse for the same-turn dispatch sees the same completed-turn history
+  // as the following Agent PreToolUse, so pass it through.
+  logSameTurnDispatch(dir, sidecarPath, sessionId, TOOL_DISPATCH, {}, history);
+  runAgentWithHistory(history, sessionId, driftPath, sidecarPath);
+
+  assert.deepEqual(readDriftEvents(driftPath), [], "fresh dispatch authorizes its one Agent call");
 });

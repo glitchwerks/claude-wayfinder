@@ -381,11 +381,10 @@ if (require.main === module) {
       const driftPath = resolveDriftPath();
 
       if (category === "router_mediated") {
-        // Correct routing — no event. If it rode a same-turn sidecar dispatch,
-        // mark that dispatch consumed so later Agent calls this turn are bypass.
-        if (sidecarEvents.length > 0) {
-          appendAgentConsumedMarker(sessionId, currentHistoryCount, resolveSidecarPath());
-        }
+        // Correct routing — no event. Mark the dispatch consumed (whether it
+        // is in history or the same-turn sidecar) so later Agent calls this
+        // turn classify as bypass.
+        appendAgentConsumedMarker(sessionId, currentHistoryCount, resolveSidecarPath());
         return;
       }
 
