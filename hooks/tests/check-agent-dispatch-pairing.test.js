@@ -852,3 +852,112 @@ test("check-agent-dispatch-pairing: classify() throw at event time → exits 0, 
     `Expected bypass-taxonomy warning in stderr; got: ${stderr}`
   );
 });
+
+// ── wayfinder_dispatch tool as a dispatch route (#562) ───────────────────────
+// A Claude Code mod registers a model-callable tool `wayfinder_dispatch`, which
+// the transcript names `mcp__<plugin>__wayfinder_dispatch`. A call to it is a
+// dispatch exactly like the dispatch Skill.
+
+const TOOL_DISPATCH = "mcp__wayfinder-dispatch-mod__wayfinder_dispatch";
+
+test("check-agent-dispatch-pairing: wayfinder_dispatch tool before Agent → router_mediated (no event)", () => {
+  const driftPath = tmpDriftPath();
+  const result = runHook(agentPayload([toolEntry(TOOL_DISPATCH)]), {
+    ROUTER_DRIFT_PATH: driftPath,
+  });
+  assert.equal(result.exitCode, 0, `stderr: ${result.stderr}`);
+  assert.deepEqual(readDriftEvents(driftPath), [], "tool dispatch must not be logged as drift");
+});
+
+test("check-agent-dispatch-pairing: wayfinder_dispatch match is by suffix — other plugin name also counts", () => {
+  const driftPath = tmpDriftPath();
+  const result = runHook(agentPayload([toolEntry("mcp__some-other-plugin__wayfinder_dispatch")]), {
+    ROUTER_DRIFT_PATH: driftPath,
+  });
+  assert.equal(result.exitCode, 0, `stderr: ${result.stderr}`);
+  assert.deepEqual(readDriftEvents(driftPath), []);
+});
+
+for (const nearMiss of [
+  "mcp__x__wayfinder_dispatch_extra",
+  "wayfinder_dispatch",
+  "mcp__x__dispatch",
+]) {
+  test(`check-agent-dispatch-pairing: near-miss tool name '${nearMiss}' is not a dispatch → bypass`, () => {
+    const driftPath = tmpDriftPath();
+    const result = runHook(agentPayload([toolEntry(nearMiss)]), { ROUTER_DRIFT_PATH: driftPath });
+    assert.equal(result.exitCode, 0, `stderr: ${result.stderr}`);
+    const events = readDriftEvents(driftPath);
+    assert.equal(events.length, 1, "near-miss must behave like any ordinary tool");
+    assert.equal(events[0].category, "bypass");
+  });
+}
+
+test("check-agent-dispatch-pairing: two Agent calls after one tool dispatch → second is bypass", () => {
+  const driftPath = tmpDriftPath();
+  const history = [toolEntry(TOOL_DISPATCH), agentEntry()];
+  const result = runHook(agentPayload(history), { ROUTER_DRIFT_PATH: driftPath });
+  assert.equal(result.exitCode, 0, `stderr: ${result.stderr}`);
+  const events = readDriftEvents(driftPath);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].category, "bypass");
+});
+
+test("check-agent-dispatch-pairing: tool dispatch with 15 tools after → no event; 16 → stale_dispatch", () => {
+  const atBound = [toolEntry(TOOL_DISPATCH)];
+  for (let i = 0; i < 15; i++) atBound.push(toolEntry("Read"));
+  const driftA = tmpDriftPath();
+  runHook(agentPayload(atBound), { ROUTER_DRIFT_PATH: driftA });
+  assert.deepEqual(readDriftEvents(driftA), [], "at the bound → router_mediated");
+
+  const pastBound = [...atBound, toolEntry("Read")];
+  const driftB = tmpDriftPath();
+  runHook(agentPayload(pastBound), { ROUTER_DRIFT_PATH: driftB });
+  const events = readDriftEvents(driftB);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].category, "stale_dispatch");
+});
+
+// ── Same-turn visibility through the sidecar ─────────────────────────────────
+// conversation_history holds completed turns only, so a same-turn tool dispatch
+// is absent from history when the Agent PreToolUse fires. The PostToolUse hook
+// log-skill-invocation.js must record it in the sidecar, and the pairing hook
+// must treat it as a dispatch. Driven end to end so the test does not pin the
+// sidecar's on-disk field shape.
+
+test("check-agent-dispatch-pairing: same-turn tool dispatch recorded by log-skill-invocation is seen via sidecar → no event", () => {
+  const dir = tmpDir();
+  const sidecarPath = path.join(dir, "recent-skill-invocations.jsonl");
+  const sessionId = "same-turn-tool-session";
+
+  const logged = spawnSync(process.execPath, [path.join(HOOKS_DIR, "log-skill-invocation.js")], {
+    input: JSON.stringify({
+      session_id: sessionId,
+      tool_name: TOOL_DISPATCH,
+      tool_input: {},
+      conversation_history: [],
+    }),
+    encoding: "utf8",
+    timeout: 10_000,
+    env: {
+      ...process.env,
+      SKILL_SIDECAR_PATH: sidecarPath,
+      DISPATCH_LOG_PATH: path.join(dir, "dispatch-log.jsonl"),
+    },
+  });
+  assert.equal(logged.status, 0, `stderr: ${logged.stderr}`);
+  assert.ok(fs.existsSync(sidecarPath), "tool dispatch must be written to the sidecar");
+
+  const driftPath = tmpDriftPath();
+  const payload = { ...agentPayload([]), session_id: sessionId };
+  const result = runHook(payload, {
+    ROUTER_DRIFT_PATH: driftPath,
+    SKILL_SIDECAR_PATH: sidecarPath,
+  });
+  assert.equal(result.exitCode, 0, `stderr: ${result.stderr}`);
+  assert.deepEqual(
+    readDriftEvents(driftPath),
+    [],
+    "same-turn tool dispatch (empty history, sidecar only) must be router_mediated"
+  );
+});

@@ -5,6 +5,7 @@ const parseInput = require("./parse-input");
 const { appendLogLine } = require("./lib/dispatch-log");
 const { getPluginVersion } = require("./lib/plugin-version");
 const { getComponentVersion } = require("./lib/component-version");
+const { isDispatchToolName } = require("./lib/dispatch-tool");
 
 /**
  * Maximum number of lines to retain in the sidecar file.
@@ -234,12 +235,28 @@ if (require.main === module) {
       try {
         const input = parseInput(data);
 
-        // Only handle Skill tool invocations.
-        if (input?.tool_name !== "Skill") return;
+        const isDispatchTool = isDispatchToolName(input?.tool_name);
+        // Only handle Skill and dispatch-tool invocations.
+        if (input?.tool_name !== "Skill" && !isDispatchTool) return;
 
         const sessionId = input.session_id ?? "";
         const toolInput = input.tool_input ?? {};
         const history = input.conversation_history;
+
+        if (isDispatchTool) {
+          // Sidecar only (same-turn pairing signal). Deliberately NO skill_invocation
+          // telemetry record: no Skill ran, and a fake one would pollute skill stats.
+          appendSidecarEntry(
+            {
+              session_id: sessionId,
+              skill: "dispatch",
+              ts: new Date().toISOString(),
+              event_count_at_fire: countToolUseBlocks(history),
+            },
+            resolveSidecarPath()
+          );
+          return;
+        }
 
         const event = await buildSkillInvocationEvent({
           tool_input: toolInput,

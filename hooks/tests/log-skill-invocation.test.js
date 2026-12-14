@@ -544,3 +544,61 @@ test("log-skill-invocation: event_count_at_fire reflects tool_use blocks in conv
     fs.rmSync(tmpD, { recursive: true, force: true });
   }
 });
+
+// ── wayfinder_dispatch tool (#562) ────────────────────────────────────────────
+
+test("log-skill-invocation: hooks.json PostToolUse matcher for this hook covers the wayfinder_dispatch tool (and still Skill)", () => {
+  const cfg = JSON.parse(fs.readFileSync(path.join(HOOKS_DIR, "hooks.json"), "utf8"));
+  const entry = cfg.hooks.PostToolUse.find((e) =>
+    (e.hooks ?? []).some((h) => String(h.command).includes("log-skill-invocation.js"))
+  );
+  assert.ok(entry, "log-skill-invocation.js must be wired under PostToolUse");
+  const re = new RegExp(`^(?:${entry.matcher})$`);
+  assert.ok(re.test("Skill"), "must still match Skill");
+  assert.ok(
+    re.test("mcp__wayfinder-dispatch-mod__wayfinder_dispatch"),
+    `matcher '${entry.matcher}' must match the wayfinder_dispatch tool`
+  );
+});
+
+test("log-skill-invocation: wayfinder_dispatch tool call writes a sidecar entry for the session", () => {
+  const tmpD = makeTmpDir();
+  try {
+    const sidecarPath = tmpSidecarPath(tmpD);
+    const result = runHook(
+      {
+        session_id: "tool-dispatch-1",
+        tool_name: "mcp__wayfinder-dispatch-mod__wayfinder_dispatch",
+        tool_input: {},
+        conversation_history: [],
+      },
+      { SKILL_SIDECAR_PATH: sidecarPath, DISPATCH_LOG_PATH: path.join(tmpD, "dispatch-log.jsonl") }
+    );
+    assert.equal(result.exitCode, 0, `stderr: ${result.stderr}`);
+    const entry = JSON.parse(fs.readFileSync(sidecarPath, "utf8").trim());
+    assert.equal(entry.session_id, "tool-dispatch-1");
+    assert.equal(typeof entry.event_count_at_fire, "number");
+  } finally {
+    fs.rmSync(tmpD, { recursive: true, force: true });
+  }
+});
+
+test("log-skill-invocation: near-miss tool name writes no sidecar entry", () => {
+  const tmpD = makeTmpDir();
+  try {
+    const sidecarPath = tmpSidecarPath(tmpD);
+    const result = runHook(
+      {
+        session_id: "tool-dispatch-2",
+        tool_name: "mcp__x__wayfinder_dispatch_extra",
+        tool_input: {},
+        conversation_history: [],
+      },
+      { SKILL_SIDECAR_PATH: sidecarPath }
+    );
+    assert.equal(result.exitCode, 0);
+    assert.equal(fs.existsSync(sidecarPath), false);
+  } finally {
+    fs.rmSync(tmpD, { recursive: true, force: true });
+  }
+});

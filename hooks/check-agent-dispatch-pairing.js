@@ -35,6 +35,12 @@ const parseInput = require("./parse-input");
 // Lazy load bareSkillName for dispatch sentinel normalization. Fail-open:
 // if the module is unavailable, _bareSkillName falls back to the identity
 // function so classifyDispatchRich degrades to bare-name-only matching.
+let _isDispatchToolName = () => false;
+try {
+  ({ isDispatchToolName: _isDispatchToolName } = require("./lib/dispatch-tool"));
+} catch (_) {
+  // Fail-open: without the predicate, tool-based dispatch is simply not recognised.
+}
 let _bareSkillName = (name) => (typeof name === "string" ? name : "");
 try {
   ({ bareSkillName: _bareSkillName } = require("./lib/skill-name"));
@@ -160,7 +166,10 @@ function extractToolEventsRich(history) {
     if (!Array.isArray(content)) continue;
     for (const block of content) {
       if (block?.type === "tool_use" && typeof block?.name === "string") {
-        const entry = { toolName: block.name };
+        // A dispatch-tool call counts exactly like Skill(dispatch).
+        const entry = _isDispatchToolName(block.name)
+          ? { toolName: "Skill", skillName: "dispatch" }
+          : { toolName: block.name };
         if (block.name === "Skill" && typeof block.input?.skill === "string") {
           entry.skillName = block.input.skill;
         }
